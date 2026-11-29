@@ -113,6 +113,21 @@ PanelWindow {
             case "keybinds":
                 if (Services.OverlayManager) Services.OverlayManager.dashboardToggleRequested()
                 break
+            case "launcher":
+                if (Services.OverlayManager) Services.OverlayManager.launcherToggleRequested()
+                break
+            case "wallpaper":
+                if (Services.OverlayManager) Services.OverlayManager.toggleWallpaper()
+                break
+            case "settings":
+                if (Services.OverlayManager) Services.OverlayManager.settingsToggleRequested()
+                break
+            case "controlCenter":
+                if (Services.OverlayManager) {
+                    Services.OverlayManager.closeAllExcept("controlCenter")
+                    Services.OverlayManager.controlCenterVisible = !Services.OverlayManager.controlCenterVisible
+                }
+                break
             case "aboutApp":
                 break
         }
@@ -138,6 +153,11 @@ PanelWindow {
         // 1. Compositor built-in actions
         if (item.actionType) {
             root.handleStandardAction(item.actionType)
+            return
+        }
+        // 1b. Launch command (Desktop menu items)
+        if (item.launchCmd && Services.Compositor && Services.Compositor.launchApp) {
+            Services.Compositor.launchApp(item.launchCmd)
             return
         }
         // 2. .desktop file action (via ActiveApp.actions[idx].execute())
@@ -409,8 +429,11 @@ PanelWindow {
                         color: root.menuDivider
                     }
 
-                    // Window Control Actions
+                    // Window Control Actions (when a window is active)
+                    readonly property bool hasActiveWin: Boolean(Services.ActiveApp && Services.ActiveApp.hasWindow)
+
                     Common.MenuRow {
+                        visible: parent.hasActiveWin
                         glyph: "\uf2d1" // minimize
                         label: "Minimize Window"
                         shortcut: "Super+H"
@@ -421,6 +444,7 @@ PanelWindow {
                     }
 
                     Common.MenuRow {
+                        visible: parent.hasActiveWin
                         glyph: (Services.ActiveApp && Services.ActiveApp.isFullscreen) ? "\uf066" : "\uf2d0"
                         label: (Services.ActiveApp && Services.ActiveApp.isFullscreen) ? "Exit Fullscreen" : "Fullscreen"
                         shortcut: "Super+F"
@@ -431,6 +455,7 @@ PanelWindow {
                     }
 
                     Common.MenuRow {
+                        visible: parent.hasActiveWin
                         glyph: "\uf0b2" // float
                         label: (Services.ActiveApp && Services.ActiveApp.isFloating) ? "Tile Window" : "Float Window"
                         shortcut: "Super+T"
@@ -441,6 +466,7 @@ PanelWindow {
                     }
 
                     Common.MenuRow {
+                        visible: parent.hasActiveWin
                         glyph: "\uf047" // center
                         label: "Center Window"
                         onTriggered: {
@@ -450,6 +476,7 @@ PanelWindow {
                     }
 
                     Rectangle {
+                        visible: parent.hasActiveWin
                         Layout.fillWidth: true
                         Layout.preferredHeight: 1
                         implicitHeight: 1
@@ -461,6 +488,7 @@ PanelWindow {
                     }
 
                     Common.MenuRow {
+                        visible: parent.hasActiveWin
                         glyph: "\uf00d" // close
                         label: "Close Window"
                         shortcut: "Super+Q"
@@ -471,12 +499,54 @@ PanelWindow {
                     }
 
                     Common.MenuRow {
+                        visible: parent.hasActiveWin
                         glyph: "\uf011" // quit
                         label: "Quit " + (Services.ActiveApp ? Services.ActiveApp.appName : "App")
                         shortcut: "Super+Shift+Q"
                         onTriggered: {
                             root.close()
                             if (Services.Compositor) Services.Compositor.dispatch("quit")
+                        }
+                    }
+
+                    // Desktop Quick Actions (when on Desktop)
+                    Common.MenuRow {
+                        visible: !parent.hasActiveWin
+                        glyph: "\uf002" // search/launcher
+                        label: "Open Launcher"
+                        onTriggered: {
+                            root.close()
+                            root.handleStandardAction("launcher")
+                        }
+                    }
+
+                    Common.MenuRow {
+                        visible: !parent.hasActiveWin
+                        glyph: "\uf03e" // wallpaper
+                        label: "Change Wallpaper..."
+                        onTriggered: {
+                            root.close()
+                            root.handleStandardAction("wallpaper")
+                        }
+                    }
+
+                    Common.MenuRow {
+                        visible: !parent.hasActiveWin
+                        glyph: "\uf1de" // sliders/control center
+                        label: "Control Center"
+                        onTriggered: {
+                            root.close()
+                            root.handleStandardAction("controlCenter")
+                        }
+                    }
+
+                    Common.MenuRow {
+                        visible: !parent.hasActiveWin
+                        glyph: "\uf013" // settings
+                        label: "Settings..."
+                        onTriggered: {
+                            root.close()
+                            root.handleStandardAction("settings")
                         }
                     }
                 }

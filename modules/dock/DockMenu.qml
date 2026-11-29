@@ -176,7 +176,7 @@ PanelWindow {
                         }
                     }
 
-                    Image {
+                    Common.IconImage {
                         id: menuAppImg
                         anchors.fill: parent
                         source: {
@@ -195,11 +195,7 @@ PanelWindow {
                             const qp = Quickshell.iconPath(s, true)
                             return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                         }
-                        fillMode: Image.PreserveAspectFit
-                        visible: status === Image.Ready && source.toString().length > 0
-                        sourceSize: Qt.size(64, 64)
-                        mipmap: true
-                        smooth: true
+                        sourceSize: 64
                     }
                 }
 

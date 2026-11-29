@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import "../../services" as Services
+import "../common" as Common
 
 Variants {
     id: dockVariants
@@ -884,8 +885,8 @@ Variants {
                         }
                     }
 
-                    // Real Application Icon Image
-                    Image {
+                    // Real Application Icon Image (Matugen-aware)
+                    Common.IconImage {
                         id: appImg
                         anchors.fill: parent
                         source: {
@@ -903,13 +904,7 @@ Variants {
                             const qp = Quickshell.iconPath(s, true)
                             return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                         }
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        cache: true
-                        sourceSize: Qt.size(128, 128)
-                        mipmap: true
-                        smooth: true
-                        visible: appImg.status === Image.Ready && appImg.source.toString().length > 0
+                        sourceSize: 128
                     }
 
                     // Multiple Windows Count Badge

@@ -2219,6 +2219,48 @@ FloatingWindow {
                 }
             }
 
+
+            SettingsGroup {
+                title: "Application icons"
+
+                OptSwitch {
+                    label: "Matugen icon tint"
+                    hint: "Apply wallpaper colors to application icons"
+
+                    checked: Services.Config
+                        ? Services.Config.iconTintEnabled
+                        : false
+
+                    onToggled: (v) => {
+                        if (!Services.Config) return
+
+                        Services.Config.iconTintEnabled = v
+                        Services.Config.saveConfig()
+                    }
+                }
+
+                OptSlide {
+                    label: "Tint intensity"
+                    hint: "Adjust how strongly the wallpaper color is applied"
+
+                    from: 0
+                    to: 1
+                    step: 0.05
+                    decimals: 2
+                    suffix: ""
+                    value: Services.Config
+                        ? Services.Config.iconTintIntensity
+                        : 0.85
+
+                    onMoved: (v) => {
+                        if (!Services.Config) return
+
+                        Services.Config.iconTintIntensity = v
+                        Services.Config.saveConfig()
+                    }
+                }
+            }
+
             SettingsGroup {
                 title: "Wallpaper"
                 Block {

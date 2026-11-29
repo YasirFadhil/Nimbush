@@ -14,6 +14,8 @@ Singleton {
     property int cornerRadius: 16                 // 8 | 12 | 16 | 20 | 24
     property real uiScale: 1.0                    // 0.9 (compact) | 1.0 (normal) | 1.15 (large)
     property bool useMatugen: false
+    property bool iconTintEnabled: false
+    property real iconTintIntensity: 0.85
     property string fontFamily: "Liga SFMono Nerd Font, monospace"
     property string fontMono: "Liga SFMono Nerd Font, monospace"
     property string fontDisplay: "SF Pro Display, Inter, Sans-Serif"
@@ -270,7 +272,16 @@ Singleton {
     function applyData(data) {
         if (!data || typeof data !== "object") return
         if (data.themeMode !== undefined) themeMode = data.themeMode
-        if (data.useMatugen !== undefined) useMatugen = Boolean(data.useMatugen)
+        if (data.useMatugen !== undefined)
+            useMatugen = Boolean(data.useMatugen)
+        if (data.iconTintEnabled !== undefined)
+            iconTintEnabled = Boolean(data.iconTintEnabled)
+
+        if (data.iconTintIntensity !== undefined)
+            iconTintIntensity = Math.max(
+                0,
+                Math.min(1, Number(data.iconTintIntensity))
+            )
         if (data.accentName !== undefined) accentName = data.accentName
         if (data.accentColor !== undefined) {
             if (typeof data.accentColor === "string" && data.accentColor.startsWith("#")) {
@@ -437,6 +448,8 @@ Singleton {
             accentColor: accentColor,
             accentName: accentName,
             useMatugen: useMatugen,
+            iconTintEnabled: iconTintEnabled,
+            iconTintIntensity: iconTintIntensity,
             cornerRadius: cornerRadius,
             uiScale: uiScale,
             fontFamily: fontFamily,
@@ -553,6 +566,7 @@ Singleton {
         }
     }
 
+
     function saveConfig() {
         saveDebounceTimer.restart()
         root.configChanged()
@@ -587,6 +601,9 @@ Singleton {
         fontMono = "Liga SFMono Nerd Font, monospace"
         fontDisplay = "SF Pro Display, Inter, Sans-Serif"
         glassOpacity = 0.85
+
+        iconTintEnabled = false
+        iconTintIntensity = 0.85
 
         barPosition = "top"
         barStyle = "islands"

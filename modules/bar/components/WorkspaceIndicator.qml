@@ -119,7 +119,53 @@ RowLayout {
     readonly property bool isMediaApp:      isSpotifyApp || /(vlc|mpv|celluloid|clementine|rhythmbox|lollypop)/.test(activeAppClass)
 
     // ── Context-Aware Smart Fallback Menu ─────────────────────────────────────
+    readonly property bool isDesktopMode: !(Services.ActiveApp && Services.ActiveApp.hasWindow)
     readonly property var standardFallbackMenu: {
+        if (isDesktopMode) {
+            return [
+                {
+                    label: "File",
+                    children: [
+                        { label: "New Terminal",     launchCmd: "kitty" },
+                        { label: "New File Manager", launchCmd: "nautilus" },
+                        { separator: true },
+                        { label: "Open Launcher",    actionType: "launcher" }
+                    ]
+                },
+                {
+                    label: "View",
+                    children: [
+                        { label: "Change Wallpaper...", actionType: "wallpaper" },
+                        { label: "Control Center",      actionType: "controlCenter" },
+                        { label: "Dashboard",           actionType: "keybinds" }
+                    ]
+                },
+                {
+                    label: "Go",
+                    children: [
+                        { label: "Home",              launchCmd: "nautilus ~" },
+                        { label: "Downloads",         launchCmd: "nautilus ~/Downloads" },
+                        { label: "Documents",         launchCmd: "nautilus ~/Documents" },
+                        { separator: true },
+                        { label: "Quickshell Config", launchCmd: "nautilus ~/.config/quickshell" }
+                    ]
+                },
+                {
+                    label: "Window",
+                    children: [
+                        { label: "Next Window", shortcut: "Super+Tab", actionType: "nextWindow" }
+                    ]
+                },
+                {
+                    label: "Help",
+                    children: [
+                        { label: "Settings...", actionType: "settings" },
+                        { label: "Keybindings", actionType: "keybinds" }
+                    ]
+                }
+            ]
+        }
+
         var appName = currentAppName
         var fs = Services.ActiveApp && Services.ActiveApp.isFullscreen
         var fl = Services.ActiveApp && Services.ActiveApp.isFloating
@@ -660,7 +706,7 @@ RowLayout {
     }
 
     // ── 2. macOS-style Global Application Menu (islands mode) ─────────────────
-    readonly property bool showGlobalMenu: wsRoot.isMacMenuBar && Boolean(Services.ActiveApp && Services.ActiveApp.hasWindow)
+    readonly property bool showGlobalMenu: wsRoot.isMacMenuBar
     onShowGlobalMenuChanged: {
         if (!showGlobalMenu) closeMenu()
     }
