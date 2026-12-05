@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import Quickshell.Services.Mpris
 import "../../services" as Services
 import "." as Local
 
@@ -54,6 +53,10 @@ PanelWindow {
         id: screenshotProc
         command: ["sh", "-c", "mkdir -p ~/Pictures/Screenshots && sleep 0.2 && (hyprshot -m region -o ~/Pictures/Screenshots || (GEOM=$(slurp) && [ -n \"$GEOM\" ] && FILE=\"$HOME/Pictures/Screenshots/Screenshot_$(date +'%Y%m%d_%H%M%S').png\" && grim -g \"$GEOM\" \"$FILE\" && wl-copy < \"$FILE\"))"]
     }
+    Process {
+        id: pavuProc
+        command: ["pavucontrol"]
+    }
 
     // ── KDE Connect (Phone panel) ──
     // Parsed from `kdeconnect-cli -l`, polled while Control Center is open.
@@ -64,7 +67,7 @@ PanelWindow {
     property string phoneStatus: ""        // short feedback after an action ("Ping sent", ...)
     property string phonePendingMsg: ""
     property var phoneNet: ({})            // id -> { type, strength } (cellular, when the phone reports it)
-    property var phonePlugins: ({})        // id -> { clipboard, notifications, mprisremote, sftp } booleans
+    property var phonePlugins: ({})        // id -> { clipboard, sftp } booleans
     property string phoneScriptKind: ""
     readonly property int phoneConnectedCount: root.phoneDevices.filter(d => d.usable).length
 
@@ -180,7 +183,7 @@ PanelWindow {
         const ids = root.phoneDevices.filter(d => d.usable && root.isSafePhoneId(d.id)).map(d => d.id)
         if (ids.length === 0 || phonePluginProc.running) return
         const script = 'for id in ' + ids.join(' ') + '; do o="$id"; '
-                     + 'for pl in clipboard notifications mprisremote sftp; do '
+                     + 'for pl in clipboard sftp; do '
                      + 'v=$(busctl --user call org.kde.kdeconnect /modules/kdeconnect/devices/$id org.kde.kdeconnect.device isPluginEnabled s kdeconnect_$pl 2>/dev/null); '
                      + 'o="$o|$pl=$v"; done; echo "$o"; done'
         phonePluginProc.command = ["sh", "-c", script]
@@ -1530,7 +1533,9 @@ PanelWindow {
                                     Local.VSlider {
                                         icon: Services.Icons.volumeIcon(Services.Audio.volume, Services.Audio.muted, Services.Audio.isHeadphone, Services.Audio.isTws)
                                         value: Services.Audio.volume
+                                        isMuted: Services.Audio.muted
                                         onMoved: (v) => Services.Audio.setVolume(v)
+                                        onIconClicked: Services.Audio.toggleMute()
                                     }
                                     }
 
@@ -1999,9 +2004,9 @@ PanelWindow {
                                   : (Services.OverlayManager.btPanelVisible
                                      ? "Bluetooth Devices"
                                      : (Services.OverlayManager.audioPanelVisible
-                                        ? "Audio Output Devices"
+                                        ? "Sound & Devices"
                                         : (Services.OverlayManager.phonePanelVisible
-                                           ? "Phone"
+                                           ? "Phone Hub"
                                            : "Shell Updates & Branches")))
                             color: Services.Theme.textPrimary
                             font.bold: true
@@ -2018,7 +2023,7 @@ PanelWindow {
 
                             Text {
                                 anchors.centerIn: parent
-                                text: Services.Icons.refreshOrSpinIcon((Services.OverlayManager.wifiPanelVisible && Services.Wifi.scanning) || (Services.OverlayManager.btPanelVisible && Services.Bluetooth.refreshing))
+                                text: Services.Icons.refreshOrSpinIcon((Services.OverlayManager.wifiPanelVisible && Services.Wifi.scanning) || (Services.OverlayManager.btPanelVisible && Services.Bluetooth.refreshing) || (Services.OverlayManager.phonePanelVisible && phoneRefreshProc.running))
                                 font.family: Services.Theme.fontSymbols
                                 font.pixelSize: 12
                                 color: Services.Theme.textSecondary
@@ -2377,58 +2382,538 @@ PanelWindow {
                                 }
                             }
 
-                            // ── Audio Section ──
+                            // ── Audio Section (Output, Input, Streams & Mixer) ──
                             ColumnLayout {
                                 visible: Services.OverlayManager.audioPanelVisible
                                 Layout.fillWidth: true
-                                spacing: 8
+                                spacing: 14
 
-                                Repeater {
-                                    model: Services.Audio.sinks
-                                    delegate: Rectangle {
-                                        id: audioSinkRow
-                                        required property var modelData
+                                // ── 1. Master Output Section ──
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        implicitHeight: 44
-                                        radius: Services.Theme.radiusMd
-                                        color: audioSinkRow.modelData.isCurrent ? Services.Theme.accent : (audioSinkRowArea.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
+                                        spacing: 6
 
-                                        MouseArea {
-                                            id: audioSinkRowArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: Services.Audio.setSink(audioSinkRow.modelData.name)
+                                        Text {
+                                            text: Services.Icons.speaker
+                                            font.family: Services.Theme.fontSymbols
+                                            font.pixelSize: 12
+                                            color: Services.Audio.muted ? Services.Theme.danger : Services.Theme.accent
+                                        }
+
+                                        Text {
+                                            text: "Output Volume"
+                                            font.bold: true
+                                            font.pixelSize: 12
+                                            color: Services.Theme.textPrimary
+                                            Layout.fillWidth: true
+                                        }
+
+                                        Text {
+                                            text: Services.Audio.muted ? "Muted" : (Math.round(Services.Audio.volume * 100) + "%")
+                                            font.family: Services.Theme.fontMono
+                                            font.bold: true
+                                            font.pixelSize: 11
+                                            color: Services.Audio.muted ? Services.Theme.danger : Services.Theme.textSecondary
+                                        }
+                                    }
+
+                                    // Master Output Slider Bar
+                                    Rectangle {
+                                        id: outSliderBar
+                                        Layout.fillWidth: true
+                                        implicitHeight: 34
+                                        radius: Services.Theme.radiusMd
+                                        color: outSliderMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
+                                        border.color: outSliderMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
+                                        border.width: 1
+                                        clip: true
+
+                                        Rectangle {
+                                            id: outSliderFill
+                                            height: parent.height
+                                            radius: parent.radius
+                                            color: Services.Audio.muted ? Services.Theme.textDisabled : (outSliderMouse.containsMouse ? Qt.lighter(Services.Theme.accent, 1.08) : Services.Theme.accent)
+                                            width: Math.max(34, Math.min(parent.width, (Services.Audio.muted ? 0 : Services.Audio.volume) * parent.width))
+                                            Behavior on width { NumberAnimation { duration: 60 } }
+                                            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                         }
 
                                         RowLayout {
                                             anchors.fill: parent
-                                            anchors.margins: 10
-                                            spacing: 10
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            spacing: 8
 
                                             Text {
-                                                text: Services.Icons.sinkIcon(audioSinkRow.modelData.description)
+                                                text: Services.Icons.volumeIcon(Services.Audio.volume, Services.Audio.muted, Services.Audio.isHeadphone, Services.Audio.isTws)
                                                 font.family: Services.Theme.fontSymbols
-                                                font.pixelSize: 14
-                                                color: audioSinkRow.modelData.isCurrent ? Services.Theme.bgDeep : Services.Theme.textPrimary
+                                                font.pixelSize: 13
+                                                color: (outSliderFill.width > 28) ? Services.Theme.bgOnAccent : Services.Theme.textPrimary
                                             }
 
                                             Text {
-                                                text: audioSinkRow.modelData.description
-                                                color: audioSinkRow.modelData.isCurrent ? Services.Theme.bgDeep : Services.Theme.textPrimary
-                                                font.bold: audioSinkRow.modelData.isCurrent
-                                                font.pixelSize: 11
-                                                Layout.fillWidth: true
+                                                text: Services.Audio.sinkDescription
+                                                font.pixelSize: 10
+                                                font.bold: true
                                                 elide: Text.ElideRight
+                                                color: (outSliderFill.width > 120) ? Services.Theme.bgOnAccent : Services.Theme.textSecondary
+                                                Layout.fillWidth: true
+                                            }
+
+                                            // Mute Button
+                                            Rectangle {
+                                                width: 22; height: 22; radius: 11
+                                                color: Services.Audio.muted ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.3) : (outMuteBtnArea.containsMouse ? Qt.rgba(0, 0, 0, 0.2) : "transparent")
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: Services.Audio.muted ? Services.Icons.volMute : Services.Icons.speaker
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 10
+                                                    color: Services.Audio.muted ? Services.Theme.danger : ((outSliderFill.width > parent.x) ? Services.Theme.bgOnAccent : Services.Theme.textPrimary)
+                                                }
+
+                                                MouseArea {
+                                                    id: outMuteBtnArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: Services.Audio.toggleMute()
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: outSliderMouse
+                                            anchors.fill: parent
+                                            anchors.rightMargin: 30
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => Services.Audio.setVolume(Math.max(0, Math.min(1, mouse.x / width)))
+                                            onPositionChanged: (mouse) => {
+                                                if (pressed) Services.Audio.setVolume(Math.max(0, Math.min(1, mouse.x / width)))
+                                            }
+                                            onWheel: (wheel) => {
+                                                const step = wheel.angleDelta.y > 0 ? 0.05 : -0.05
+                                                Services.Audio.setVolume(Math.max(0, Math.min(1, Services.Audio.volume + step)))
+                                            }
+                                        }
+                                    }
+
+                                    // Output Sinks List
+                                    Text {
+                                        text: "Output Devices"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: Services.Theme.textDisabled
+                                        Layout.topMargin: 4
+                                    }
+
+                                    Repeater {
+                                        model: Services.Audio.sinks
+                                        delegate: Rectangle {
+                                            id: audioSinkRow
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: 38
+                                            radius: Services.Theme.radiusSm
+                                            readonly property bool isCurrent: audioSinkRow.modelData.isCurrent
+                                            color: isCurrent ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.22) : (audioSinkRowArea.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)))
+                                            border.color: isCurrent ? Services.Theme.accent : "transparent"
+                                            border.width: 1
+
+                                            MouseArea {
+                                                id: audioSinkRowArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: Services.Audio.setSink(audioSinkRow.modelData.name)
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: 9
+                                                spacing: 8
+
+                                                Text {
+                                                    text: Services.Icons.sinkIcon(audioSinkRow.modelData.description)
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 12
+                                                    color: audioSinkRow.isCurrent ? Services.Theme.accent : Services.Theme.textSecondary
+                                                }
+
+                                                Text {
+                                                    text: audioSinkRow.modelData.nick || audioSinkRow.modelData.description
+                                                    color: Services.Theme.textPrimary
+                                                    font.bold: audioSinkRow.isCurrent
+                                                    font.pixelSize: 11
+                                                    Layout.fillWidth: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    visible: audioSinkRow.isCurrent
+                                                    text: Services.Icons.check
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 11
+                                                    color: Services.Theme.accent
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ── 2. Input / Microphone Section ──
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: Services.Theme.border; opacity: 0.3 }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Text {
+                                            text: Services.Icons.mic
+                                            font.family: Services.Theme.fontSymbols
+                                            font.pixelSize: 12
+                                            color: Services.Audio.sourceMuted ? Services.Theme.danger : Services.Theme.accent
+                                        }
+
+                                        Text {
+                                            text: "Microphone / Input"
+                                            font.bold: true
+                                            font.pixelSize: 12
+                                            color: Services.Theme.textPrimary
+                                            Layout.fillWidth: true
+                                        }
+
+                                        Text {
+                                            text: Services.Audio.sourceMuted ? "Muted" : (Math.round(Services.Audio.sourceVolume * 100) + "%")
+                                            font.family: Services.Theme.fontMono
+                                            font.bold: true
+                                            font.pixelSize: 11
+                                            color: Services.Audio.sourceMuted ? Services.Theme.danger : Services.Theme.textSecondary
+                                        }
+                                    }
+
+                                    // Input Slider Bar
+                                    Rectangle {
+                                        id: inSliderBar
+                                        Layout.fillWidth: true
+                                        implicitHeight: 34
+                                        radius: Services.Theme.radiusMd
+                                        color: inSliderMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
+                                        border.color: inSliderMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
+                                        border.width: 1
+                                        clip: true
+
+                                        Rectangle {
+                                            id: inSliderFill
+                                            height: parent.height
+                                            radius: parent.radius
+                                            color: Services.Audio.sourceMuted ? Services.Theme.textDisabled : (inSliderMouse.containsMouse ? Qt.lighter(Services.Theme.accent, 1.08) : Services.Theme.accent)
+                                            width: Math.max(34, Math.min(parent.width, (Services.Audio.sourceMuted ? 0 : Services.Audio.sourceVolume) * parent.width))
+                                            Behavior on width { NumberAnimation { duration: 60 } }
+                                            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                        }
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            spacing: 8
+
+                                            Text {
+                                                text: Services.Audio.sourceMuted ? Services.Icons.micMute : Services.Icons.mic
+                                                font.family: Services.Theme.fontSymbols
+                                                font.pixelSize: 13
+                                                color: (inSliderFill.width > 28) ? Services.Theme.bgOnAccent : Services.Theme.textPrimary
                                             }
 
                                             Text {
-                                                visible: audioSinkRow.modelData.isCurrent
-                                                text: Services.Icons.check
-                                                font.family: Services.Theme.fontSymbols
-                                                font.pixelSize: 11
-                                                color: Services.Theme.bgDeep
+                                                text: Services.Audio.sourceDescription
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                color: (inSliderFill.width > 120) ? Services.Theme.bgOnAccent : Services.Theme.textSecondary
+                                                Layout.fillWidth: true
                                             }
+
+                                            // Mic Mute Button
+                                            Rectangle {
+                                                width: 22; height: 22; radius: 11
+                                                color: Services.Audio.sourceMuted ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.3) : (inMuteBtnArea.containsMouse ? Qt.rgba(0, 0, 0, 0.2) : "transparent")
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: Services.Audio.sourceMuted ? Services.Icons.micMute : Services.Icons.mic
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 10
+                                                    color: Services.Audio.sourceMuted ? Services.Theme.danger : ((inSliderFill.width > parent.x) ? Services.Theme.bgOnAccent : Services.Theme.textPrimary)
+                                                }
+
+                                                MouseArea {
+                                                    id: inMuteBtnArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: Services.Audio.toggleSourceMute()
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: inSliderMouse
+                                            anchors.fill: parent
+                                            anchors.rightMargin: 30
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: (mouse) => Services.Audio.setSourceVolume(Math.max(0, Math.min(1, mouse.x / width)))
+                                            onPositionChanged: (mouse) => {
+                                                if (pressed) Services.Audio.setSourceVolume(Math.max(0, Math.min(1, mouse.x / width)))
+                                            }
+                                            onWheel: (wheel) => {
+                                                const step = wheel.angleDelta.y > 0 ? 0.05 : -0.05
+                                                Services.Audio.setSourceVolume(Math.max(0, Math.min(1, Services.Audio.sourceVolume + step)))
+                                            }
+                                        }
+                                    }
+
+                                    // Input Sources List
+                                    Text {
+                                        text: "Input Devices"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: Services.Theme.textDisabled
+                                        Layout.topMargin: 4
+                                    }
+
+                                    Repeater {
+                                        model: Services.Audio.sources
+                                        delegate: Rectangle {
+                                            id: audioSourceRow
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: 38
+                                            radius: Services.Theme.radiusSm
+                                            readonly property bool isCurrent: audioSourceRow.modelData.isCurrent
+                                            color: isCurrent ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.22) : (audioSourceRowArea.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)))
+                                            border.color: isCurrent ? Services.Theme.accent : "transparent"
+                                            border.width: 1
+
+                                            MouseArea {
+                                                id: audioSourceRowArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: Services.Audio.setSource(audioSourceRow.modelData.name)
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: 9
+                                                spacing: 8
+
+                                                Text {
+                                                    text: Services.Icons.sourceIcon(audioSourceRow.modelData.description)
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 12
+                                                    color: audioSourceRow.isCurrent ? Services.Theme.accent : Services.Theme.textSecondary
+                                                }
+
+                                                Text {
+                                                    text: audioSourceRow.modelData.nick || audioSourceRow.modelData.description
+                                                    color: Services.Theme.textPrimary
+                                                    font.bold: audioSourceRow.isCurrent
+                                                    font.pixelSize: 11
+                                                    Layout.fillWidth: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    visible: audioSourceRow.isCurrent
+                                                    text: Services.Icons.check
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 11
+                                                    color: Services.Theme.accent
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ── 3. App Volumes (Streams) ──
+                                ColumnLayout {
+                                    visible: (Services.Audio.streams?.length ?? 0) > 0
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: Services.Theme.border; opacity: 0.3 }
+
+                                    Text {
+                                        text: "Apps (" + (Services.Audio.streams?.length ?? 0) + ")"
+                                        font.bold: true
+                                        font.pixelSize: 12
+                                        color: Services.Theme.textPrimary
+                                    }
+
+                                    Repeater {
+                                        model: Services.Audio.streams
+                                        delegate: Rectangle {
+                                            id: streamItem
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: 46
+                                            radius: Services.Theme.radiusSm
+                                            color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)
+                                            border.color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)
+                                            border.width: 1
+
+                                            property real streamSliderDraft: streamItem.modelData.volume
+                                            property bool streamSliderDragging: false
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: 8
+                                                spacing: 8
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
+
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+
+                                                        Text {
+                                                            text: streamItem.modelData.name || "Application"
+                                                            color: Services.Theme.textPrimary
+                                                            font.bold: true
+                                                            font.pixelSize: 11
+                                                            elide: Text.ElideRight
+                                                            Layout.fillWidth: true
+                                                        }
+
+                                                        Text {
+                                                            text: streamItem.modelData.muted ? "Muted" : (Math.round((streamItem.streamSliderDragging ? streamItem.streamSliderDraft : streamItem.modelData.volume) * 100) + "%")
+                                                            font.family: Services.Theme.fontMono
+                                                            font.pixelSize: 9
+                                                            color: streamItem.modelData.muted ? Services.Theme.danger : Services.Theme.textSecondary
+                                                        }
+                                                    }
+
+                                                    // Slider
+                                                    Rectangle {
+                                                        id: appSliderBar
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 12
+                                                        radius: 6
+                                                        color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.08)
+                                                        clip: true
+
+                                                        Rectangle {
+                                                            height: parent.height
+                                                            radius: parent.radius
+                                                            width: Math.max(0, Math.min(parent.width, (streamItem.modelData.muted ? 0 : (streamItem.streamSliderDragging ? streamItem.streamSliderDraft : streamItem.modelData.volume)) * parent.width))
+                                                            color: streamItem.modelData.muted ? Services.Theme.textDisabled : Services.Theme.accent
+                                                        }
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            function calcVol(mx) { return Math.max(0, Math.min(1, mx / width)) }
+                                                            onPressed: (mouse) => {
+                                                                streamItem.streamSliderDragging = true
+                                                                streamItem.streamSliderDraft = calcVol(mouse.x)
+                                                                Services.Audio.setStreamVolume(streamItem.modelData.index, streamItem.streamSliderDraft, false)
+                                                            }
+                                                            onPositionChanged: (mouse) => {
+                                                                if (pressed) {
+                                                                    streamItem.streamSliderDraft = calcVol(mouse.x)
+                                                                    Services.Audio.setStreamVolume(streamItem.modelData.index, streamItem.streamSliderDraft, false)
+                                                                }
+                                                            }
+                                                            onReleased: {
+                                                                streamItem.streamSliderDragging = false
+                                                                Services.Audio.setStreamVolume(streamItem.modelData.index, streamItem.streamSliderDraft, true)
+                                                            }
+                                                            onWheel: (wheel) => {
+                                                                const step = wheel.angleDelta.y > 0 ? 0.05 : -0.05
+                                                                const nv = Math.max(0, Math.min(1, streamItem.modelData.volume + step))
+                                                                Services.Audio.setStreamVolume(streamItem.modelData.index, nv, true)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Mute button
+                                                Rectangle {
+                                                    width: 24; height: 24; radius: 6
+                                                    color: streamItem.modelData.muted ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.25) : (appMuteArea.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : "transparent")
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: streamItem.modelData.muted ? Services.Icons.volMute : Services.Icons.speaker
+                                                        font.family: Services.Theme.fontSymbols
+                                                        font.pixelSize: 11
+                                                        color: streamItem.modelData.muted ? Services.Theme.danger : Services.Theme.textSecondary
+                                                    }
+
+                                                    MouseArea {
+                                                        id: appMuteArea
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: Services.Audio.toggleStreamMute(streamItem.modelData.index)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ── 4. Open Mixer Button ──
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 32
+                                    radius: Services.Theme.radiusSm
+                                    color: pavuBtnArea.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04))
+                                    border.color: pavuBtnArea.containsMouse ? Services.Theme.accent : "transparent"
+                                    border.width: 1
+
+                                    RowLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+
+                                        Text {
+                                            text: Services.Icons.settings
+                                            font.family: Services.Theme.fontSymbols
+                                            font.pixelSize: 11
+                                            color: Services.Theme.accent
+                                        }
+
+                                        Text {
+                                            text: "Open System Audio Mixer"
+                                            font.pixelSize: 11
+                                            color: Services.Theme.textPrimary
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: pavuBtnArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            pavuProc.running = true
+                                            root.close()
                                         }
                                     }
                                 }
@@ -2698,95 +3183,135 @@ PanelWindow {
                                 }
                             }
 
-                            // ── Phone Section ──
+                            // ── Phone Hub Section ──
                             ColumnLayout {
                                 visible: Services.OverlayManager.phonePanelVisible
                                 Layout.fillWidth: true
-                                spacing: 10
+                                spacing: 8
 
                                 // ── Empty / Loading / Error State ──
-                                Rectangle {
+                                Item {
                                     visible: root.phoneDevices.length === 0
                                     Layout.fillWidth: true
-                                    implicitHeight: 180
-                                    radius: Services.Theme.radiusMd
-                                    color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                                    border.color: Services.Theme.border
-                                    border.width: 1
+                                    implicitHeight: emptyPhoneCol.implicitHeight + 48
 
                                     ColumnLayout {
+                                        id: emptyPhoneCol
                                         anchors.centerIn: parent
-                                        width: parent.width - 48
-                                        spacing: 10
+                                        width: parent.width - 32
+                                        spacing: 14
 
-                                        // Phone icon with animated glow when loading
+                                        // Icon with outer ring halo
                                         Item {
                                             Layout.alignment: Qt.AlignHCenter
-                                            width: 56; height: 56
+                                            width: 80; height: 80
 
+                                            // Outermost subtle glow ring
                                             Rectangle {
                                                 anchors.centerIn: parent
-                                                width: 56; height: 56; radius: 28
-                                                color: Qt.alpha(Services.Theme.accent, 0.1)
-                                                border.color: Qt.alpha(Services.Theme.accent, root.phoneLoaded && !root.phoneError ? 0.0 : 0.25)
+                                                width: 80; height: 80; radius: 40
+                                                color: "transparent"
+                                                border.color: root.phoneError
+                                                              ? Qt.alpha(Services.Theme.danger, 0.25)
+                                                              : Qt.alpha(Services.Theme.accent, 0.25)
                                                 border.width: 1
 
                                                 SequentialAnimation on opacity {
                                                     running: !root.phoneLoaded && !root.phoneError
                                                     loops: Animation.Infinite
-                                                    NumberAnimation { to: 0.3; duration: 800; easing.type: Easing.InOutSine }
-                                                    NumberAnimation { to: 1.0; duration: 800; easing.type: Easing.InOutSine }
+                                                    NumberAnimation { to: 0.1; duration: 1000; easing.type: Easing.InOutSine }
+                                                    NumberAnimation { to: 1.0; duration: 1000; easing.type: Easing.InOutSine }
                                                 }
                                             }
 
-                                            Text {
+                                            // Middle ring — the main visible halo
+                                            Rectangle {
                                                 anchors.centerIn: parent
-                                                text: root.phoneError ? "\uf071" : "\udb80\udd1c"
-                                                font.family: Services.Theme.fontSymbols
-                                                font.pixelSize: 26
+                                                width: 64; height: 64; radius: 32
                                                 color: root.phoneError
-                                                       ? Services.Theme.danger
-                                                       : (root.phoneLoaded ? Services.Theme.textDisabled : Services.Theme.accent)
-                                                Behavior on color { ColorAnimation { duration: 300 } }
+                                                       ? Qt.alpha(Services.Theme.danger, 0.07)
+                                                       : Qt.alpha(Services.Theme.accent, 0.07)
+                                                border.color: root.phoneError
+                                                              ? Qt.alpha(Services.Theme.danger, 0.6)
+                                                              : Qt.alpha(Services.Theme.accent, 0.6)
+                                                border.width: 2
+
+                                                SequentialAnimation on opacity {
+                                                    running: !root.phoneLoaded && !root.phoneError
+                                                    loops: Animation.Infinite
+                                                    NumberAnimation { to: 0.3; duration: 1000; easing.type: Easing.InOutSine }
+                                                    NumberAnimation { to: 1.0; duration: 1000; easing.type: Easing.InOutSine }
+                                                }
+                                            }
+
+                                            // Inner icon box (rounded square)
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: 44; height: 44; radius: 13
+                                                color: root.phoneError
+                                                       ? Qt.alpha(Services.Theme.danger, 0.13)
+                                                       : Qt.alpha(Services.Theme.accent, 0.13)
+                                                border.color: root.phoneError
+                                                              ? Qt.alpha(Services.Theme.danger, 0.4)
+                                                              : Qt.alpha(Services.Theme.accent, 0.4)
+                                                border.width: 1
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: root.phoneError ? "\uf071" : "\udb80\udd1c"
+                                                    font.family: Services.Theme.fontSymbols
+                                                    font.pixelSize: 20
+                                                    color: root.phoneError
+                                                           ? Services.Theme.danger
+                                                           : (root.phoneLoaded ? Services.Theme.textSecondary : Services.Theme.accent)
+                                                    Behavior on color { ColorAnimation { duration: 300 } }
+                                                }
                                             }
                                         }
 
-                                        Text {
+                                        // Status text
+                                        ColumnLayout {
                                             Layout.fillWidth: true
-                                            horizontalAlignment: Text.AlignHCenter
-                                            font.pixelSize: 13
-                                            font.bold: true
-                                            color: root.phoneError ? Services.Theme.danger : Services.Theme.textPrimary
-                                            text: root.phoneError ? "KDE Connect unavailable"
-                                                  : (root.phoneLoaded ? "No devices found" : "Looking for devices...")
-                                            Behavior on color { ColorAnimation { duration: 300 } }
+                                            spacing: 5
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                horizontalAlignment: Text.AlignHCenter
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                color: root.phoneError ? Services.Theme.danger : Services.Theme.textPrimary
+                                                text: root.phoneError ? "KDE Connect unavailable"
+                                                      : (root.phoneLoaded ? "No devices connected" : "Scanning for devices...")
+                                                Behavior on color { ColorAnimation { duration: 250 } }
+                                            }
+
+                                            Text {
+                                                visible: root.phoneLoaded || root.phoneError
+                                                Layout.fillWidth: true
+                                                horizontalAlignment: Text.AlignHCenter
+                                                wrapMode: Text.WordWrap
+                                                font.pixelSize: 10
+                                                lineHeight: 1.4
+                                                color: Services.Theme.textDisabled
+                                                text: root.phoneError
+                                                      ? "Could not run kdeconnect-cli.\nMake sure KDE Connect is installed and running."
+                                                      : "Open KDE Connect on your phone\nand ensure both devices share the same network."
+                                            }
                                         }
 
-                                        Text {
-                                            visible: root.phoneLoaded || root.phoneError
-                                            Layout.fillWidth: true
-                                            horizontalAlignment: Text.AlignHCenter
-                                            wrapMode: Text.WordWrap
-                                            font.pixelSize: 10
-                                            color: Services.Theme.textDisabled
-                                            text: root.phoneError
-                                                  ? "Could not run kdeconnect-cli.\nIs KDE Connect installed and running?"
-                                                  : "Open the KDE Connect app on your phone\nand make sure it's on the same network."
-                                        }
-
-                                        // Scan button
+                                        // Scan pill button — flat, no border when idle
                                         Rectangle {
                                             visible: root.phoneLoaded && !root.phoneError
                                             Layout.alignment: Qt.AlignHCenter
-                                            implicitWidth: scanPhoneRow.implicitWidth + 24
+                                            implicitWidth: scanPhoneRow.implicitWidth + 28
                                             implicitHeight: 30
                                             radius: 15
                                             color: scanPhoneMouse.containsMouse
-                                                   ? Qt.alpha(Services.Theme.accent, 0.25)
-                                                   : Qt.alpha(Services.Theme.accent, 0.15)
-                                            border.color: Qt.alpha(Services.Theme.accent, 0.4)
-                                            border.width: 1
-                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                                   ? Services.Theme.accent
+                                                   : Qt.alpha(Services.Theme.accent, 0.14)
+                                            scale: scanPhoneMouse.pressed ? 0.95 : 1.0
+                                            Behavior on color { ColorAnimation { duration: 160 } }
+                                            Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
 
                                             RowLayout {
                                                 id: scanPhoneRow
@@ -2796,14 +3321,16 @@ PanelWindow {
                                                 Text {
                                                     text: "\uf021"
                                                     font.family: Services.Theme.fontSymbols
-                                                    font.pixelSize: 11
-                                                    color: Services.Theme.accent
+                                                    font.pixelSize: 10
+                                                    color: scanPhoneMouse.containsMouse ? Services.Theme.bgOnAccent : Services.Theme.accent
+                                                    Behavior on color { ColorAnimation { duration: 160 } }
                                                 }
                                                 Text {
-                                                    text: "Scan for devices"
+                                                    text: "Scan devices"
                                                     font.pixelSize: 11
                                                     font.bold: true
-                                                    color: Services.Theme.accent
+                                                    color: scanPhoneMouse.containsMouse ? Services.Theme.bgOnAccent : Services.Theme.accent
+                                                    Behavior on color { ColorAnimation { duration: 160 } }
                                                 }
                                             }
 
@@ -2818,10 +3345,10 @@ PanelWindow {
                                     }
                                 }
 
-                                // ── Device Cards ──
+                                // ── Device Rows ──
                                 Repeater {
                                     model: root.phoneDevices
-                                    delegate: Rectangle {
+                                    delegate: Item {
                                         id: phoneRow
                                         required property var modelData
                                         readonly property var bat: root.phoneBattery[phoneRow.modelData.id]
@@ -2830,16 +3357,7 @@ PanelWindow {
                                         property bool smsMode: false
                                         property bool confirmUnpair: false
                                         Layout.fillWidth: true
-                                        implicitHeight: phoneContent.implicitHeight + 24
-                                        radius: Services.Theme.radiusMd
-                                        color: phoneRow.modelData.usable
-                                               ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                                               : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                                        border.color: phoneRow.modelData.usable
-                                                      ? Qt.alpha(Services.Theme.success, 0.3)
-                                                      : Services.Theme.border
-                                        border.width: 1
-                                        Behavior on border.color { ColorAnimation { duration: 300 } }
+                                        implicitHeight: phoneContent.implicitHeight
 
                                         function sendDraft() {
                                             const t = phoneTextInput.text.trim()
@@ -2872,225 +3390,126 @@ PanelWindow {
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.top: parent.top
-                                            anchors.margins: 14
                                             spacing: 10
 
-                                            // ── Device Header ──
+                                            // ── Device Header: dot + name + subtitle + battery inline ──
                                             RowLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 10
+                                                spacing: 8
 
-                                                // Avatar Circle
+                                                // Status dot
                                                 Rectangle {
-                                                    width: 40; height: 40; radius: 20
+                                                    width: 7; height: 7; radius: 3.5
                                                     color: phoneRow.modelData.usable
-                                                           ? Qt.alpha(Services.Theme.success, 0.15)
-                                                           : Qt.alpha(Services.Theme.textDisabled, 0.1)
-                                                    border.color: phoneRow.modelData.usable
-                                                                  ? Qt.alpha(Services.Theme.success, 0.4)
-                                                                  : Qt.alpha(Services.Theme.border, 0.5)
-                                                    border.width: 1
+                                                           ? Services.Theme.success
+                                                           : (phoneRow.modelData.reachable
+                                                              ? Services.Theme.warning
+                                                              : Qt.alpha(Services.Theme.textDisabled, 0.5))
                                                     Behavior on color { ColorAnimation { duration: 300 } }
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "\udb80\udd1c"
-                                                        font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 18
-                                                        color: phoneRow.modelData.usable
-                                                               ? Services.Theme.success
-                                                               : Services.Theme.textDisabled
-                                                        Behavior on color { ColorAnimation { duration: 300 } }
-                                                    }
-
-                                                    // Online dot
-                                                    Rectangle {
-                                                        visible: phoneRow.modelData.usable
-                                                        width: 10; height: 10; radius: 5
-                                                        anchors.right: parent.right
-                                                        anchors.bottom: parent.bottom
-                                                        anchors.rightMargin: 1
-                                                        anchors.bottomMargin: 1
-                                                        color: Services.Theme.success
-                                                        border.color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                                                        border.width: 2
-                                                    }
                                                 }
 
-                                                // Name + status
+                                                // Name + subtitle
                                                 ColumnLayout {
                                                     Layout.fillWidth: true
                                                     spacing: 2
 
                                                     Text {
                                                         text: phoneRow.modelData.name
-                                                        font.pixelSize: 13
+                                                        font.pixelSize: 14
                                                         font.bold: true
                                                         color: Services.Theme.textPrimary
                                                         elide: Text.ElideRight
                                                         Layout.fillWidth: true
                                                     }
-                                                    RowLayout {
-                                                        spacing: 6
 
-                                                        Text {
-                                                            text: phoneRow.modelData.usable
-                                                                  ? "Connected"
-                                                                  : (phoneRow.modelData.reachable ? "Not paired" : "Not reachable")
-                                                            font.pixelSize: 10
-                                                            color: phoneRow.modelData.usable
-                                                                   ? Services.Theme.success
-                                                                   : Services.Theme.textSecondary
-                                                        }
-
-                                                        // IP badge
-                                                        Rectangle {
-                                                            visible: phoneRow.modelData.usable && phoneRow.modelData.ip !== ""
-                                                            implicitWidth: ipLabel.implicitWidth + 10
-                                                            implicitHeight: 16
-                                                            radius: 8
-                                                            color: Qt.alpha(Services.Theme.textPrimary, 0.07)
-
-                                                            Text {
-                                                                id: ipLabel
-                                                                anchors.centerIn: parent
-                                                                text: phoneRow.modelData.ip
-                                                                font.pixelSize: 9
-                                                                font.family: Services.Theme.fontMono
-                                                                color: Services.Theme.textDisabled
-                                                            }
+                                                    // Single subtitle line: status · IP · network
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        font.pixelSize: 10
+                                                        font.family: Services.Theme.fontMono
+                                                        color: Services.Theme.textSecondary
+                                                        elide: Text.ElideRight
+                                                        text: {
+                                                            const parts = []
+                                                            if (phoneRow.modelData.usable) parts.push("Connected")
+                                                            else if (phoneRow.modelData.reachable) parts.push("Not paired")
+                                                            else parts.push("Offline")
+                                                            if (phoneRow.modelData.usable && phoneRow.modelData.ip !== "")
+                                                                parts.push(phoneRow.modelData.ip)
+                                                            if (phoneRow.net && phoneRow.net.type !== "")
+                                                                parts.push(phoneRow.net.type)
+                                                            return parts.join("  ·  ")
                                                         }
                                                     }
                                                 }
 
-                                                // Cellular + Battery column
-                                                ColumnLayout {
+                                                // Battery inline — icon + % (no pill border)
+                                                RowLayout {
+                                                    visible: phoneRow.bat !== undefined
                                                     spacing: 3
-                                                    Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
 
-                                                    // Cellular network badge
-                                                    Rectangle {
-                                                        visible: phoneRow.net !== undefined
-                                                        implicitWidth: netBadgeRow.implicitWidth + 10
-                                                        implicitHeight: 18
-                                                        radius: 9
-                                                        color: Qt.alpha(Services.Theme.textPrimary, 0.08)
-
-                                                        RowLayout {
-                                                            id: netBadgeRow
-                                                            anchors.centerIn: parent
-                                                            spacing: 3
-
-                                                            Text {
-                                                                text: "\uf1eb"
-                                                                font.family: Services.Theme.fontSymbols
-                                                                font.pixelSize: 9
-                                                                color: Services.Theme.textSecondary
-                                                            }
-                                                            Text {
-                                                                text: phoneRow.net ? phoneRow.net.type : ""
-                                                                font.family: Services.Theme.fontMono
-                                                                font.pixelSize: 9
-                                                                color: Services.Theme.textSecondary
-                                                            }
-                                                        }
-                                                    }
-
-                                                    // Battery badge
-                                                    Rectangle {
-                                                        visible: phoneRow.bat !== undefined
-                                                        implicitWidth: batBadgeRow.implicitWidth + 10
-                                                        implicitHeight: 18
-                                                        radius: 9
+                                                    Text {
+                                                        text: phoneRow.bat ? Services.Icons.powerIcon(phoneRow.bat.charging, phoneRow.bat.charge) : ""
+                                                        font.family: Services.Theme.fontSymbols
+                                                        font.pixelSize: 11
                                                         color: phoneRow.bat && phoneRow.bat.charging
-                                                               ? Qt.alpha(Services.Theme.success, 0.15)
+                                                               ? Services.Theme.success
                                                                : (phoneRow.bat && phoneRow.bat.charge <= 20
-                                                                  ? Qt.alpha(Services.Theme.danger, 0.15)
-                                                                  : Qt.alpha(Services.Theme.textPrimary, 0.08))
-                                                        border.color: phoneRow.bat && phoneRow.bat.charging
-                                                                      ? Qt.alpha(Services.Theme.success, 0.3)
-                                                                      : (phoneRow.bat && phoneRow.bat.charge <= 20
-                                                                         ? Qt.alpha(Services.Theme.danger, 0.3)
-                                                                         : "transparent")
-                                                        border.width: 1
-                                                        Behavior on color { ColorAnimation { duration: 300 } }
-
-                                                        RowLayout {
-                                                            id: batBadgeRow
-                                                            anchors.centerIn: parent
-                                                            spacing: 3
-
-                                                            Text {
-                                                                text: phoneRow.bat ? Services.Icons.powerIcon(phoneRow.bat.charging, phoneRow.bat.charge) : ""
-                                                                font.family: Services.Theme.fontSymbols
-                                                                font.pixelSize: 10
-                                                                color: phoneRow.bat && phoneRow.bat.charging
-                                                                       ? Services.Theme.success
-                                                                       : (phoneRow.bat && phoneRow.bat.charge <= 20
-                                                                          ? Services.Theme.danger
-                                                                          : Services.Theme.textSecondary)
-                                                            }
-                                                            Text {
-                                                                text: phoneRow.bat ? phoneRow.bat.charge + "%" : ""
-                                                                font.family: Services.Theme.fontMono
-                                                                font.pixelSize: 10
-                                                                font.bold: true
-                                                                color: phoneRow.bat && phoneRow.bat.charging
-                                                                       ? Services.Theme.success
-                                                                       : (phoneRow.bat && phoneRow.bat.charge <= 20
-                                                                          ? Services.Theme.danger
-                                                                          : Services.Theme.textSecondary)
-                                                            }
-                                                        }
+                                                                  ? Services.Theme.danger
+                                                                  : Services.Theme.textSecondary)
+                                                        Behavior on color { ColorAnimation { duration: 250 } }
+                                                    }
+                                                    Text {
+                                                        text: phoneRow.bat ? phoneRow.bat.charge + "%" : ""
+                                                        font.family: Services.Theme.fontMono
+                                                        font.pixelSize: 11
+                                                        font.bold: true
+                                                        color: phoneRow.bat && phoneRow.bat.charging
+                                                               ? Services.Theme.success
+                                                               : (phoneRow.bat && phoneRow.bat.charge <= 20
+                                                                  ? Services.Theme.danger
+                                                                  : Services.Theme.textSecondary)
+                                                        Behavior on color { ColorAnimation { duration: 250 } }
                                                     }
                                                 }
                                             }
 
-                                            // ── Battery Progress Bar ──
+                                            // ── Battery Progress Bar — ultra thin 2px ──
                                             Rectangle {
                                                 visible: phoneRow.bat !== undefined && phoneRow.modelData.usable
                                                 Layout.fillWidth: true
-                                                implicitHeight: 5
-                                                radius: 3
-                                                color: Qt.alpha(Services.Theme.textDisabled, 0.18)
+                                                implicitHeight: 2
+                                                radius: 1
+                                                color: Qt.alpha(Services.Theme.textDisabled, 0.12)
 
                                                 Rectangle {
                                                     height: parent.height
-                                                    radius: 3
+                                                    radius: 1
                                                     width: parent.width * (phoneRow.bat ? Math.min(100, phoneRow.bat.charge) / 100 : 0)
                                                     color: {
                                                         if (!phoneRow.bat) return Services.Theme.textDisabled
                                                         if (phoneRow.bat.charging) return Services.Theme.success
                                                         if (phoneRow.bat.charge <= 20) return Services.Theme.danger
-                                                        if (phoneRow.bat.charge <= 40) return "#e09000"
+                                                        if (phoneRow.bat.charge <= 40) return Services.Theme.warning
                                                         return Services.Theme.success
                                                     }
-                                                    Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+                                                    Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
                                                     Behavior on color { ColorAnimation { duration: 300 } }
                                                 }
                                             }
 
-                                            // ── Divider ──
-                                            Rectangle {
-                                                visible: phoneRow.modelData.usable
-                                                Layout.fillWidth: true
-                                                implicitHeight: 1
-                                                color: Services.Theme.border
-                                                opacity: 0.5
-                                            }
-
-                                            // ── Action Buttons (Icon + Label tiles) ──
+                                            // ── Quick Actions — borderless tonal tiles ──
                                             GridLayout {
                                                 visible: phoneRow.modelData.usable
                                                 Layout.fillWidth: true
                                                 columns: 3
-                                                rowSpacing: 6
-                                                columnSpacing: 6
+                                                rowSpacing: 5
+                                                columnSpacing: 5
 
                                                 Repeater {
                                                     model: [
                                                         { label: "Ping",      icon: "\uf0a1", kind: "flag",   flag: "--ping",           done: "Ping sent" },
-                                                        { label: "Ring",      icon: "\uf3cd", kind: "flag",   flag: "--ring",           done: "Ringing phone" },
+                                                        { label: "Ring",      icon: "\uf10b", kind: "flag",   flag: "--ring",           done: "Ringing phone" },
                                                         { label: "File",      icon: "\uf093", kind: "share",  flag: "",                 done: "" },
                                                         { label: "Clipboard", icon: "\uf0ea", kind: "flag",   flag: "--send-clipboard", done: "Clipboard sent" },
                                                         { label: "Browse",    icon: "\uf07c", kind: "browse", flag: "",                 done: "" },
@@ -3101,43 +3520,38 @@ PanelWindow {
                                                         required property var modelData
                                                         Layout.fillWidth: true
                                                         Layout.preferredWidth: 1
-                                                        implicitHeight: 46
-                                                        radius: Services.Theme.radiusSm
+                                                        implicitHeight: 54
+                                                        radius: 12
+                                                        // No border — purely tonal
                                                         color: phoneActMouse.containsMouse
                                                                ? Qt.alpha(Services.Theme.accent, 0.15)
-                                                               : Qt.alpha(Services.Theme.textPrimary, 0.05)
-                                                        border.color: phoneActMouse.containsMouse
-                                                                      ? Qt.alpha(Services.Theme.accent, 0.35)
-                                                                      : Services.Theme.border
-                                                        border.width: 1
-                                                        scale: phoneActMouse.pressed ? 0.92 : 1.0
-                                                        Behavior on color { ColorAnimation { duration: 200 } }
-                                                        Behavior on border.color { ColorAnimation { duration: 200 } }
-                                                        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                                               : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.045) : Qt.rgba(0, 0, 0, 0.04))
+                                                        scale: phoneActMouse.pressed ? 0.93 : 1.0
+                                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                                        Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
 
                                                         ColumnLayout {
                                                             anchors.centerIn: parent
-                                                            spacing: 3
+                                                            spacing: 5
 
                                                             Text {
                                                                 Layout.alignment: Qt.AlignHCenter
                                                                 text: phoneActBtn.modelData.icon
                                                                 font.family: Services.Theme.fontSymbols
-                                                                font.pixelSize: 14
+                                                                font.pixelSize: 15
                                                                 color: phoneActMouse.containsMouse
                                                                        ? Services.Theme.accent
                                                                        : Services.Theme.textSecondary
-                                                                Behavior on color { ColorAnimation { duration: 200 } }
+                                                                Behavior on color { ColorAnimation { duration: 150 } }
                                                             }
                                                             Text {
                                                                 Layout.alignment: Qt.AlignHCenter
                                                                 text: phoneActBtn.modelData.label
-                                                                font.pixelSize: 9
-                                                                font.bold: phoneActMouse.containsMouse
+                                                                font.pixelSize: 10
                                                                 color: phoneActMouse.containsMouse
                                                                        ? Services.Theme.textPrimary
                                                                        : Services.Theme.textSecondary
-                                                                Behavior on color { ColorAnimation { duration: 200 } }
+                                                                Behavior on color { ColorAnimation { duration: 150 } }
                                                             }
                                                         }
 
@@ -3159,18 +3573,18 @@ PanelWindow {
                                                 }
                                             }
 
-                                            // ── Pair Button (reachable but not yet paired) ──
+                                            // ── Pair Button ──
                                             Rectangle {
                                                 visible: phoneRow.modelData.reachable && !phoneRow.modelData.paired
                                                 Layout.fillWidth: true
-                                                implicitHeight: 36
-                                                radius: Services.Theme.radiusSm
+                                                implicitHeight: 34
+                                                radius: 10
                                                 color: pairMouse.containsMouse
-                                                       ? Qt.alpha(Services.Theme.accent, 0.25)
+                                                       ? Services.Theme.accent
                                                        : Qt.alpha(Services.Theme.accent, 0.12)
-                                                border.color: Qt.alpha(Services.Theme.accent, 0.5)
-                                                border.width: 1
-                                                Behavior on color { ColorAnimation { duration: 200 } }
+                                                scale: pairMouse.pressed ? 0.97 : 1.0
+                                                Behavior on color { ColorAnimation { duration: 160 } }
+                                                Behavior on scale { NumberAnimation { duration: 90 } }
 
                                                 RowLayout {
                                                     anchors.centerIn: parent
@@ -3179,14 +3593,16 @@ PanelWindow {
                                                     Text {
                                                         text: "\uf0c1"
                                                         font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 12
-                                                        color: Services.Theme.accent
+                                                        font.pixelSize: 11
+                                                        color: pairMouse.containsMouse ? Services.Theme.bgOnAccent : Services.Theme.accent
+                                                        Behavior on color { ColorAnimation { duration: 160 } }
                                                     }
                                                     Text {
                                                         text: "Pair this device"
                                                         font.pixelSize: 11
                                                         font.bold: true
-                                                        color: Services.Theme.accent
+                                                        color: pairMouse.containsMouse ? Services.Theme.bgOnAccent : Services.Theme.accent
+                                                        Behavior on color { ColorAnimation { duration: 160 } }
                                                     }
                                                 }
 
@@ -3199,29 +3615,30 @@ PanelWindow {
                                                 }
                                             }
 
-                                            // ── Message / Send Area ──
+                                            // ── Quick Send / SMS Composer ──
                                             ColumnLayout {
                                                 visible: phoneRow.modelData.usable
                                                 Layout.fillWidth: true
-                                                spacing: 6
+                                                spacing: 5
 
                                                 // SMS phone number field
                                                 Rectangle {
                                                     visible: phoneRow.smsMode
                                                     Layout.fillWidth: true
-                                                    implicitHeight: 34
-                                                    radius: 17
-                                                    color: Qt.alpha(Services.Theme.textPrimary, 0.06)
+                                                    implicitHeight: 32
+                                                    radius: 9
+                                                    color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)
+                                                    // Accent glow on focus, transparent when idle
                                                     border.color: phoneNumberInput.activeFocus
                                                                   ? Qt.alpha(Services.Theme.accent, 0.5)
-                                                                  : Services.Theme.border
+                                                                  : "transparent"
                                                     border.width: 1
-                                                    Behavior on border.color { ColorAnimation { duration: 200 } }
+                                                    Behavior on border.color { ColorAnimation { duration: 180 } }
 
                                                     RowLayout {
                                                         anchors.fill: parent
-                                                        anchors.leftMargin: 12
-                                                        anchors.rightMargin: 12
+                                                        anchors.leftMargin: 10
+                                                        anchors.rightMargin: 10
                                                         spacing: 6
 
                                                         Text {
@@ -3250,7 +3667,7 @@ PanelWindow {
                                                             Text {
                                                                 visible: phoneNumberInput.text === ""
                                                                 anchors.verticalCenter: parent.verticalCenter
-                                                                text: "Phone number (+1 234 567 8900)"
+                                                                text: "Phone number (+62 812...)"
                                                                 font.pixelSize: 11
                                                                 color: Services.Theme.textDisabled
                                                             }
@@ -3261,36 +3678,36 @@ PanelWindow {
                                                 // Message / link input row
                                                 Rectangle {
                                                     Layout.fillWidth: true
-                                                    implicitHeight: 36
-                                                    radius: 18
-                                                    color: Qt.alpha(Services.Theme.textPrimary, 0.06)
+                                                    implicitHeight: 34
+                                                    radius: 9
+                                                    color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)
+                                                    // Accent glow on focus
                                                     border.color: phoneTextInput.activeFocus
                                                                   ? Qt.alpha(Services.Theme.accent, 0.5)
-                                                                  : Services.Theme.border
+                                                                  : "transparent"
                                                     border.width: 1
-                                                    Behavior on border.color { ColorAnimation { duration: 200 } }
+                                                    Behavior on border.color { ColorAnimation { duration: 180 } }
 
                                                     RowLayout {
                                                         anchors.fill: parent
                                                         anchors.leftMargin: 6
-                                                        anchors.rightMargin: 6
-                                                        spacing: 4
+                                                        anchors.rightMargin: 5
+                                                        spacing: 5
 
-                                                        // SMS toggle chip
+                                                        // SMS chip — no border, tonal only
                                                         Rectangle {
-                                                            implicitWidth: smsChipLabel.implicitWidth + 14
-                                                            implicitHeight: 24
-                                                            radius: 12
+                                                            implicitWidth: smsChipRow.implicitWidth + 12
+                                                            implicitHeight: 22
+                                                            radius: 7
                                                             color: phoneRow.smsMode
-                                                                   ? Qt.alpha(Services.Theme.accent, 0.3)
-                                                                   : (smsModeMouse.containsMouse ? Qt.alpha(Services.Theme.textPrimary, 0.1) : "transparent")
-                                                            border.color: phoneRow.smsMode
-                                                                          ? Qt.alpha(Services.Theme.accent, 0.5)
-                                                                          : Qt.alpha(Services.Theme.border, 0.7)
-                                                            border.width: 1
-                                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                                                   ? Qt.alpha(Services.Theme.accent, 0.22)
+                                                                   : (smsModeMouse.containsMouse
+                                                                      ? Qt.alpha(Services.Theme.textPrimary, 0.07)
+                                                                      : "transparent")
+                                                            Behavior on color { ColorAnimation { duration: 150 } }
 
                                                             RowLayout {
+                                                                id: smsChipRow
                                                                 anchors.centerIn: parent
                                                                 spacing: 4
 
@@ -3299,13 +3716,15 @@ PanelWindow {
                                                                     font.family: Services.Theme.fontSymbols
                                                                     font.pixelSize: 10
                                                                     color: phoneRow.smsMode ? Services.Theme.accent : Services.Theme.textSecondary
+                                                                    Behavior on color { ColorAnimation { duration: 150 } }
                                                                 }
                                                                 Text {
                                                                     id: smsChipLabel
                                                                     text: "SMS"
                                                                     font.pixelSize: 10
                                                                     font.bold: phoneRow.smsMode
-                                                                    color: phoneRow.smsMode ? Services.Theme.textPrimary : Services.Theme.textSecondary
+                                                                    color: phoneRow.smsMode ? Services.Theme.accent : Services.Theme.textSecondary
+                                                                    Behavior on color { ColorAnimation { duration: 150 } }
                                                                 }
                                                             }
 
@@ -3337,42 +3756,32 @@ PanelWindow {
                                                             Text {
                                                                 visible: phoneTextInput.text === ""
                                                                 anchors.verticalCenter: parent.verticalCenter
-                                                                text: phoneRow.smsMode ? "Type a message..." : "Send text, link, or message..."
+                                                                text: phoneRow.smsMode ? "Type an SMS..." : "Send text or URL..."
                                                                 font.pixelSize: 11
                                                                 color: Services.Theme.textDisabled
                                                             }
                                                         }
 
-                                                        // Send button
+                                                        // Send icon-only button
                                                         Rectangle {
-                                                            implicitWidth: 52
-                                                            implicitHeight: 24
-                                                            radius: 12
+                                                            readonly property bool hasDraft: phoneTextInput.text.trim() !== ""
+                                                            width: 24; height: 24; radius: 7
                                                             color: sendMouse.containsMouse
                                                                    ? Services.Theme.accent
-                                                                   : Qt.alpha(Services.Theme.accent, 0.25)
-                                                            border.color: Qt.alpha(Services.Theme.accent, sendMouse.containsMouse ? 1.0 : 0.4)
-                                                            border.width: 1
-                                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                                                   : (hasDraft ? Qt.alpha(Services.Theme.accent, 0.2) : "transparent")
+                                                            scale: sendMouse.pressed ? 0.90 : 1.0
+                                                            Behavior on color { ColorAnimation { duration: 150 } }
+                                                            Behavior on scale { NumberAnimation { duration: 90 } }
 
-                                                            RowLayout {
+                                                            Text {
                                                                 anchors.centerIn: parent
-                                                                spacing: 4
-
-                                                                Text {
-                                                                    text: "\uf1d8"
-                                                                    font.family: Services.Theme.fontSymbols
-                                                                    font.pixelSize: 10
-                                                                    color: sendMouse.containsMouse ? Services.Theme.bgDeep : Services.Theme.accent
-                                                                    Behavior on color { ColorAnimation { duration: 200 } }
-                                                                }
-                                                                Text {
-                                                                    text: "Send"
-                                                                    font.pixelSize: 10
-                                                                    font.bold: true
-                                                                    color: sendMouse.containsMouse ? Services.Theme.bgDeep : Services.Theme.accent
-                                                                    Behavior on color { ColorAnimation { duration: 200 } }
-                                                                }
+                                                                text: "\uf1d8"
+                                                                font.family: Services.Theme.fontSymbols
+                                                                font.pixelSize: 10
+                                                                color: sendMouse.containsMouse
+                                                                       ? Services.Theme.bgOnAccent
+                                                                       : (parent.hasDraft ? Services.Theme.accent : Services.Theme.textDisabled)
+                                                                Behavior on color { ColorAnimation { duration: 150 } }
                                                             }
 
                                                             MouseArea {
@@ -3387,132 +3796,117 @@ PanelWindow {
                                                 }
                                             }
 
-                                            // ── Plugin Toggles ──
+                                            // ── Sync Toggles — full-width rows, hover-only fill ──
                                             ColumnLayout {
-                                                visible: phoneRow.modelData.usable && Object.keys(phoneRow.pst).length > 0
+                                                visible: phoneRow.modelData.usable && (phoneRow.pst["clipboard"] !== undefined || phoneRow.pst["sftp"] !== undefined)
                                                 Layout.fillWidth: true
-                                                spacing: 6
+                                                spacing: 2
 
-                                                // Section label
-                                                RowLayout {
-                                                    spacing: 6
+                                                Repeater {
+                                                    model: [
+                                                        { key: "clipboard", label: "Clipboard sync", icon: "\uf0ea" },
+                                                        { key: "sftp",      label: "File access",    icon: "\uf07c" }
+                                                    ]
+                                                    delegate: Rectangle {
+                                                        id: plugChip
+                                                        required property var modelData
+                                                        readonly property var st: phoneRow.pst[plugChip.modelData.key]
+                                                        visible: plugChip.st !== undefined
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 34
+                                                        radius: 10
+                                                        // Transparent by default, tonal on hover/active
+                                                        color: plugChip.st
+                                                               ? Qt.alpha(Services.Theme.accent, plugMouse.containsMouse ? 0.18 : 0.10)
+                                                               : (plugMouse.containsMouse ? Qt.alpha(Services.Theme.textPrimary, 0.06) : "transparent")
+                                                        Behavior on color { ColorAnimation { duration: 150 } }
 
-                                                    Text {
-                                                        text: "\uf1b2"
-                                                        font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 9
-                                                        color: Services.Theme.textDisabled
-                                                    }
-                                                    Text {
-                                                        text: "Plugins"
-                                                        font.pixelSize: 10
-                                                        font.bold: true
-                                                        color: Services.Theme.textDisabled
-                                                    }
-                                                }
+                                                        RowLayout {
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: 10
+                                                            anchors.rightMargin: 10
+                                                            spacing: 8
 
-                                                GridLayout {
-                                                    Layout.fillWidth: true
-                                                    columns: 2
-                                                    rowSpacing: 5
-                                                    columnSpacing: 5
+                                                            Text {
+                                                                text: plugChip.modelData.icon
+                                                                font.family: Services.Theme.fontSymbols
+                                                                font.pixelSize: 12
+                                                                color: plugChip.st ? Services.Theme.accent : Services.Theme.textDisabled
+                                                                Behavior on color { ColorAnimation { duration: 150 } }
+                                                            }
 
-                                                    Repeater {
-                                                        model: [
-                                                            { key: "clipboard",     label: "Clipboard",    icon: "\uf0ea" },
-                                                            { key: "notifications", label: "Notifications",icon: "\uf0f3" },
-                                                            { key: "mprisremote",   label: "Media control", icon: "\uf144" },
-                                                            { key: "sftp",          label: "File access",  icon: "\uf07c" }
-                                                        ]
-                                                        delegate: Rectangle {
-                                                            id: plugChip
-                                                            required property var modelData
-                                                            readonly property var st: phoneRow.pst[plugChip.modelData.key]
-                                                            visible: plugChip.st !== undefined
-                                                            Layout.fillWidth: true
-                                                            Layout.preferredWidth: 1
-                                                            implicitHeight: 30
-                                                            radius: Services.Theme.radiusSm
-                                                            color: plugChip.st
-                                                                   ? Qt.alpha(Services.Theme.accent, plugMouse.containsMouse ? 0.25 : 0.15)
-                                                                   : (plugMouse.containsMouse ? Qt.alpha(Services.Theme.textPrimary, 0.08) : Qt.alpha(Services.Theme.textPrimary, 0.04))
-                                                            border.color: plugChip.st
-                                                                          ? Qt.alpha(Services.Theme.accent, 0.4)
-                                                                          : Qt.alpha(Services.Theme.border, 0.6)
-                                                            border.width: 1
-                                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                                            Text {
+                                                                text: plugChip.modelData.label
+                                                                font.pixelSize: 11
+                                                                color: plugChip.st ? Services.Theme.textPrimary : Services.Theme.textSecondary
+                                                                Layout.fillWidth: true
+                                                                elide: Text.ElideRight
+                                                                Behavior on color { ColorAnimation { duration: 150 } }
+                                                            }
 
-                                                            RowLayout {
-                                                                anchors.fill: parent
-                                                                anchors.leftMargin: 10
-                                                                anchors.rightMargin: 10
-                                                                spacing: 6
+                                                            // Larger 30×16 pill switch
+                                                            Rectangle {
+                                                                width: 30; height: 16; radius: 8
+                                                                color: plugChip.st ? Services.Theme.accent : Qt.alpha(Services.Theme.textDisabled, 0.28)
+                                                                Behavior on color { ColorAnimation { duration: 150 } }
 
-                                                                Text {
-                                                                    text: plugChip.modelData.icon
-                                                                    font.family: Services.Theme.fontSymbols
-                                                                    font.pixelSize: 11
-                                                                    color: plugChip.st ? Services.Theme.accent : Services.Theme.textDisabled
-                                                                    Behavior on color { ColorAnimation { duration: 200 } }
-                                                                }
-
-                                                                Text {
-                                                                    text: plugChip.modelData.label
-                                                                    font.pixelSize: 10
-                                                                    font.bold: plugChip.st === true
-                                                                    color: plugChip.st ? Services.Theme.textPrimary : Services.Theme.textSecondary
-                                                                    Layout.fillWidth: true
-                                                                    elide: Text.ElideRight
-                                                                    Behavior on color { ColorAnimation { duration: 200 } }
-                                                                }
-
-                                                                // Mini toggle indicator
                                                                 Rectangle {
-                                                                    width: 26; height: 14; radius: 7
-                                                                    color: plugChip.st ? Services.Theme.accent : Qt.alpha(Services.Theme.textDisabled, 0.3)
-                                                                    Behavior on color { ColorAnimation { duration: 200 } }
-
-                                                                    Rectangle {
-                                                                        width: 10; height: 10; radius: 5
-                                                                        anchors.verticalCenter: parent.verticalCenter
-                                                                        x: plugChip.st ? parent.width - width - 2 : 2
-                                                                        color: "white"
-                                                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                                                    }
+                                                                    width: 12; height: 12; radius: 6
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                    x: plugChip.st ? parent.width - width - 2 : 2
+                                                                    color: "white"
+                                                                    Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                                                 }
                                                             }
+                                                        }
 
-                                                            MouseArea {
-                                                                id: plugMouse
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: root.phoneTogglePlugin(phoneRow.modelData.id, plugChip.modelData.key, !plugChip.st)
-                                                            }
+                                                        MouseArea {
+                                                            id: plugMouse
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: root.phoneTogglePlugin(phoneRow.modelData.id, plugChip.modelData.key, !plugChip.st)
                                                         }
                                                     }
                                                 }
                                             }
 
-                                            // ── Unpair Footer ──
+                                            // ── Footer: status dot + unpair ghost button ──
                                             RowLayout {
-                                                visible: phoneRow.modelData.paired
+                                                visible: phoneRow.modelData.paired || root.phoneStatus !== ""
                                                 Layout.fillWidth: true
+                                                spacing: 6
 
-                                                Item { Layout.fillWidth: true }
-
+                                                // Inline status indicator (only when status text present)
                                                 Rectangle {
-                                                    implicitWidth: unpairRowContent.implicitWidth + 16
+                                                    visible: root.phoneStatus !== ""
+                                                    width: 6; height: 6; radius: 3
+                                                    color: Services.Theme.accent
+                                                }
+                                                Text {
+                                                    visible: root.phoneStatus !== ""
+                                                    text: root.phoneStatus
+                                                    font.pixelSize: 10
+                                                    color: Services.Theme.textSecondary
+                                                    Layout.fillWidth: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Item {
+                                                    Layout.fillWidth: true
+                                                    visible: root.phoneStatus === ""
+                                                }
+
+                                                // Ghost unpair button
+                                                Rectangle {
+                                                    visible: phoneRow.modelData.paired
+                                                    implicitWidth: unpairRowContent.implicitWidth + 14
                                                     implicitHeight: 22
                                                     radius: 11
                                                     color: phoneRow.confirmUnpair
-                                                           ? Qt.alpha(Services.Theme.danger, 0.2)
-                                                           : (unpairMouse.containsMouse ? Qt.alpha(Services.Theme.danger, 0.1) : "transparent")
-                                                    border.color: phoneRow.confirmUnpair || unpairMouse.containsMouse
-                                                                  ? Qt.alpha(Services.Theme.danger, 0.5)
-                                                                  : "transparent"
-                                                    border.width: 1
-                                                    Behavior on color { ColorAnimation { duration: 200 } }
+                                                           ? Qt.alpha(Services.Theme.danger, 0.16)
+                                                           : (unpairMouse.containsMouse ? Qt.alpha(Services.Theme.danger, 0.08) : "transparent")
+                                                    Behavior on color { ColorAnimation { duration: 160 } }
 
                                                     RowLayout {
                                                         id: unpairRowContent
@@ -3526,7 +3920,7 @@ PanelWindow {
                                                             color: phoneRow.confirmUnpair || unpairMouse.containsMouse
                                                                    ? Services.Theme.danger
                                                                    : Services.Theme.textDisabled
-                                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                                            Behavior on color { ColorAnimation { duration: 160 } }
                                                         }
                                                         Text {
                                                             text: phoneRow.confirmUnpair ? "Confirm unpair" : "Unpair"
@@ -3535,7 +3929,7 @@ PanelWindow {
                                                             color: phoneRow.confirmUnpair || unpairMouse.containsMouse
                                                                    ? Services.Theme.danger
                                                                    : Services.Theme.textDisabled
-                                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                                            Behavior on color { ColorAnimation { duration: 160 } }
                                                         }
                                                     }
 
@@ -3561,217 +3955,28 @@ PanelWindow {
                                     }
                                 }
 
-                                // ── Phone Media Player (via MPRIS / KDE Connect) ──
-                                Repeater {
-                                    model: Mpris.players
-                                    delegate: Rectangle {
-                                        id: phoneMediaCard
-                                        required property var modelData
-                                        visible: (phoneMediaCard.modelData.dbusName || "").toLowerCase().indexOf("kdeconnect") !== -1
-                                        Layout.fillWidth: true
-                                        implicitHeight: mediaCardContent.implicitHeight + 24
-                                        radius: Services.Theme.radiusMd
-                                        color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                                        border.color: Qt.alpha(Services.Theme.accent, 0.2)
-                                        border.width: 1
-
-                                        ColumnLayout {
-                                            id: mediaCardContent
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            anchors.margins: 14
-                                            spacing: 10
-
-                                            // Media info row
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 10
-
-                                                // Album art placeholder
-                                                Rectangle {
-                                                    width: 44; height: 44; radius: 8
-                                                    color: Qt.alpha(Services.Theme.accent, 0.15)
-                                                    border.color: Qt.alpha(Services.Theme.accent, 0.3)
-                                                    border.width: 1
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: phoneMediaCard.modelData.isPlaying ? "\uf001" : "\uf04d"
-                                                        font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 18
-                                                        color: Services.Theme.accent
-                                                        opacity: phoneMediaCard.modelData.isPlaying ? 1.0 : 0.5
-                                                        Behavior on opacity { NumberAnimation { duration: 300 } }
-                                                    }
-                                                }
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 3
-
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: phoneMediaCard.modelData.trackTitle || "Nothing playing"
-                                                        font.pixelSize: 12
-                                                        font.bold: true
-                                                        color: Services.Theme.textPrimary
-                                                        elide: Text.ElideRight
-                                                    }
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: phoneMediaCard.modelData.trackArtist || phoneMediaCard.modelData.identity || "Phone media"
-                                                        font.pixelSize: 10
-                                                        color: Services.Theme.textSecondary
-                                                        elide: Text.ElideRight
-                                                    }
-
-                                                    // Playing indicator pill
-                                                    Rectangle {
-                                                        visible: phoneMediaCard.modelData.isPlaying
-                                                        implicitWidth: nowPlayingLabel.implicitWidth + 12
-                                                        implicitHeight: 14
-                                                        radius: 7
-                                                        color: Qt.alpha(Services.Theme.success, 0.2)
-                                                        border.color: Qt.alpha(Services.Theme.success, 0.4)
-                                                        border.width: 1
-
-                                                        Text {
-                                                            id: nowPlayingLabel
-                                                            anchors.centerIn: parent
-                                                            text: "▶ Now playing"
-                                                            font.pixelSize: 8
-                                                            font.bold: true
-                                                            color: Services.Theme.success
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // Playback controls
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 8
-
-                                                Item { Layout.fillWidth: true }
-
-                                                // Previous
-                                                Rectangle {
-                                                    visible: phoneMediaCard.modelData.canGoPrevious
-                                                    width: 32; height: 32; radius: 16
-                                                    color: prevMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : Qt.alpha(Services.Theme.textPrimary, 0.07)
-                                                    border.color: prevMouse.containsMouse ? Services.Theme.border : "transparent"
-                                                    border.width: 1
-                                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                                    scale: prevMouse.pressed ? 0.88 : 1.0
-                                                    Behavior on scale { NumberAnimation { duration: 100 } }
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "\uf04a"
-                                                        font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 11
-                                                        color: Services.Theme.textSecondary
-                                                    }
-                                                    MouseArea {
-                                                        id: prevMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: phoneMediaCard.modelData.previous()
-                                                    }
-                                                }
-
-                                                // Play / Pause
-                                                Rectangle {
-                                                    visible: phoneMediaCard.modelData.canTogglePlaying
-                                                    width: 40; height: 40; radius: 20
-                                                    color: playMouse.containsMouse
-                                                           ? Services.Theme.accent
-                                                           : Qt.alpha(Services.Theme.accent, 0.25)
-                                                    border.color: Qt.alpha(Services.Theme.accent, playMouse.containsMouse ? 1.0 : 0.4)
-                                                    border.width: 1
-                                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                                    scale: playMouse.pressed ? 0.88 : 1.0
-                                                    Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutBack } }
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: phoneMediaCard.modelData.isPlaying ? "\uf04c" : "\uf04b"
-                                                        font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 14
-                                                        color: playMouse.containsMouse ? Services.Theme.bgDeep : Services.Theme.textPrimary
-                                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                                    }
-                                                    MouseArea {
-                                                        id: playMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: phoneMediaCard.modelData.togglePlaying()
-                                                    }
-                                                }
-
-                                                // Next
-                                                Rectangle {
-                                                    visible: phoneMediaCard.modelData.canGoNext
-                                                    width: 32; height: 32; radius: 16
-                                                    color: nextMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : Qt.alpha(Services.Theme.textPrimary, 0.07)
-                                                    border.color: nextMouse.containsMouse ? Services.Theme.border : "transparent"
-                                                    border.width: 1
-                                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                                    scale: nextMouse.pressed ? 0.88 : 1.0
-                                                    Behavior on scale { NumberAnimation { duration: 100 } }
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "\uf04e"
-                                                        font.family: Services.Theme.fontSymbols
-                                                        font.pixelSize: 11
-                                                        color: Services.Theme.textSecondary
-                                                    }
-                                                    MouseArea {
-                                                        id: nextMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: phoneMediaCard.modelData.next()
-                                                    }
-                                                }
-
-                                                Item { Layout.fillWidth: true }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // ── Status Toast ──
+                                // ── Status Toast (shown when no devices) ──
                                 Rectangle {
-                                    visible: root.phoneStatus !== ""
+                                    visible: root.phoneStatus !== "" && root.phoneDevices.length === 0
                                     Layout.fillWidth: true
-                                    implicitHeight: statusToastRow.implicitHeight + 14
-                                    radius: Services.Theme.radiusSm
-                                    color: Qt.alpha(Services.Theme.accent, 0.12)
-                                    border.color: Qt.alpha(Services.Theme.accent, 0.3)
-                                    border.width: 1
+                                    implicitHeight: statusToastRow.implicitHeight + 12
+                                    radius: 10
+                                    color: Qt.alpha(Services.Theme.accent, 0.10)
 
                                     RowLayout {
                                         id: statusToastRow
                                         anchors.centerIn: parent
                                         width: parent.width - 24
-                                        spacing: 8
+                                        spacing: 7
 
-                                        Text {
-                                            text: "\uf05a"
-                                            font.family: Services.Theme.fontSymbols
-                                            font.pixelSize: 11
+                                        Rectangle {
+                                            width: 6; height: 6; radius: 3
                                             color: Services.Theme.accent
                                         }
                                         Text {
                                             Layout.fillWidth: true
                                             text: root.phoneStatus
                                             font.pixelSize: 11
-                                            font.bold: true
                                             color: Services.Theme.textPrimary
                                             wrapMode: Text.WordWrap
                                         }

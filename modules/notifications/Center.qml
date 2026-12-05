@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Wayland
 import "../../services" as Services
+import "../common" as Common
 
 PanelWindow {
     id: centerWin
@@ -184,23 +185,23 @@ PanelWindow {
         anchors.right: parent.right
         anchors.rightMargin: 12
         y: centerWin.isBottom ? (parent.height - height - 12) : 12
-        width: 340
-        height: Math.max(420, Math.min(mainCol.implicitHeight + 20, Math.min(620, parent.height - 24)))
-        radius: 20
-        // macOS menu material (DockMenu.qml); blur comes from the compositor
-        color: Services.Theme.isDark ? Qt.rgba(0.14, 0.14, 0.15, 0.82) : Qt.rgba(1, 1, 1, 0.88)
-        border.color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.14))
+        width: 356
+        height: Math.max(420, Math.min(mainCol.implicitHeight + 20, Math.min(640, parent.height - 24)))
+        radius: 22
+        // macOS Liquid Glass material; blur comes from the compositor
+        color: Services.Theme.isDark ? Qt.rgba(0.12, 0.12, 0.14, 0.84) : Qt.rgba(1, 1, 1, 0.88)
+        border.color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.13))
         border.width: 1
         clip: true
 
         opacity: centerWin.isOpen ? 1.0 : 0.0
         scale: centerWin.isOpen ? 1.0 : 0.96
         transform: Translate {
-            y: centerWin.isOpen ? 0 : (centerWin.isBottom ? 20 : -20)
-            Behavior on y { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+            y: centerWin.isOpen ? 0 : (centerWin.isBottom ? 16 : -16)
+            Behavior on y { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
         }
-        Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-        Behavior on scale   { NumberAnimation { duration: 280; easing.type: Easing.OutBack } }
+        Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        Behavior on scale   { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
 
         MouseArea { anchors.fill: parent; onClicked: {} }
 
@@ -225,19 +226,19 @@ PanelWindow {
                     Text {
                         text: "Notifications"
                         color: centerWin.t.textPrimary
-                        font.bold: true
-                        font.pixelSize: 15
-                        font.letterSpacing: 0.2
+                        font.weight: Font.DemiBold
+                        font.pixelSize: 16
+                        font.letterSpacing: -0.2
                     }
 
                     // Total notification count badge
                     Rectangle {
                         visible: Services.Notifications.historyList.count > 0
-                        implicitWidth: totalCountTxt.implicitWidth + 10
-                        implicitHeight: 18
-                        radius: 9
-                        color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                        border.color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12))
+                        implicitWidth: Math.max(20, totalCountTxt.implicitWidth + 10)
+                        implicitHeight: 19
+                        radius: 9.5
+                        color: Qt.rgba(centerWin.t.accent.r, centerWin.t.accent.g, centerWin.t.accent.b, 0.16)
+                        border.color: Qt.rgba(centerWin.t.accent.r, centerWin.t.accent.g, centerWin.t.accent.b, 0.32)
                         border.width: 1
 
                         Text {
@@ -253,24 +254,38 @@ PanelWindow {
 
                 Item { Layout.fillWidth: true }
 
-                // DnD Toggle Button
+                // DnD Toggle Pill
                 Rectangle {
-                    implicitWidth: 32
-                    implicitHeight: 32
-                    radius: 9
+                    implicitWidth: dndRow.implicitWidth + 16
+                    implicitHeight: 28
+                    radius: 14
                     color: dndHover.containsMouse
-                        ? (Services.Notifications.doNotDisturb ? "#d94a60" : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)))
-                        : (Services.Notifications.doNotDisturb ? centerWin.t.danger : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
-                    border.color: Services.Notifications.doNotDisturb ? centerWin.t.danger : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12))
+                        ? (Services.Notifications.doNotDisturb ? "#d94a60" : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09)))
+                        : (Services.Notifications.doNotDisturb ? centerWin.t.danger : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.05)))
+                    border.color: Services.Notifications.doNotDisturb ? centerWin.t.danger : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.10))
                     border.width: 1
 
-                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                    Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                    Behavior on implicitWidth { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
-                    Text {
+                    RowLayout {
+                        id: dndRow
                         anchors.centerIn: parent
-                        text: Services.Notifications.doNotDisturb ? "󰂛" : "󰂚"
-                        color: Services.Notifications.doNotDisturb ? "#ffffff" : centerWin.t.textPrimary
-                        font.pixelSize: 14
+                        spacing: 5
+
+                        Text {
+                            text: Services.Notifications.doNotDisturb ? "󰂛" : "󰂚"
+                            color: Services.Notifications.doNotDisturb ? "#ffffff" : centerWin.t.textPrimary
+                            font.pixelSize: 13
+                        }
+
+                        Text {
+                            visible: Services.Notifications.doNotDisturb
+                            text: "DND"
+                            color: "#ffffff"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
                     }
 
                     MouseArea {
@@ -282,24 +297,39 @@ PanelWindow {
                     }
                 }
 
-                // Clear All Button
+                // Clear All Pill
                 Rectangle {
-                    implicitWidth: 32
-                    implicitHeight: 32
-                    radius: 9
-                    color: clearHover.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
-                    border.color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12))
+                    implicitWidth: clearRow.implicitWidth + 16
+                    implicitHeight: 28
+                    radius: 14
+                    color: clearHover.containsMouse
+                        ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09))
+                        : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.05))
+                    border.color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.10))
                     border.width: 1
-                    opacity: Services.Notifications.historyList.count > 0 ? 1 : 0.4
+                    opacity: Services.Notifications.historyList.count > 0 ? 1.0 : 0.38
                     enabled: Services.Notifications.historyList.count > 0
 
-                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                    Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 180 } }
 
-                    Text {
+                    RowLayout {
+                        id: clearRow
                         anchors.centerIn: parent
-                        text: "󰎟"
-                        color: clearHover.containsMouse ? centerWin.t.textPrimary : centerWin.t.textSecondary
-                        font.pixelSize: 14
+                        spacing: 5
+
+                        Text {
+                            text: "󰎟"
+                            color: clearHover.containsMouse ? centerWin.t.textPrimary : centerWin.t.textSecondary
+                            font.pixelSize: 13
+                        }
+
+                        Text {
+                            text: "Clear"
+                            color: clearHover.containsMouse ? centerWin.t.textPrimary : centerWin.t.textSecondary
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
                     }
 
                     MouseArea {
@@ -319,8 +349,33 @@ PanelWindow {
             Rectangle {
                 Layout.fillWidth: true
                 height: 1
-                color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12))
-                opacity: 0.6
+                color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
+            }
+
+            // Do Not Disturb active banner
+            Rectangle {
+                visible: Services.Notifications.doNotDisturb
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                implicitHeight: 28
+                radius: 10
+                color: Qt.rgba(centerWin.t.danger.r, centerWin.t.danger.g, centerWin.t.danger.b, 0.14)
+                border.color: Qt.rgba(centerWin.t.danger.r, centerWin.t.danger.g, centerWin.t.danger.b, 0.30)
+                border.width: 1
+
+                RowLayout {
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Text { text: "󰂛"; color: centerWin.t.danger; font.pixelSize: 12 }
+                    Text {
+                        text: "Do Not Disturb is active"
+                        color: centerWin.t.danger
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                }
             }
 
             // ── Notification List ───────────────────────────────────
@@ -366,13 +421,19 @@ PanelWindow {
                     Behavior on expandProgress { NumberAnimation { duration: 380; easing.type: Easing.OutExpo } }
 
                     width: historyView.width - 24
-                    implicitHeight: cardContent.implicitHeight + 20
+                    implicitHeight: cardContent.implicitHeight + 22
                     height: implicitHeight
-                    radius: 14
-                    color: (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.09))
-                    border.color: isBatteryGroup ? centerWin.t.warning : (groupCard.isCritical ? centerWin.t.danger : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.15)))
+                    radius: 16
+                    color: cardHover.hovered
+                        ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.07))
+                        : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.045))
+                    border.color: isBatteryGroup ? centerWin.t.warning : (groupCard.isCritical ? centerWin.t.danger : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.09)))
                     border.width: 1
                     clip: true
+
+                    Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                    HoverHandler { id: cardHover }
 
                     // Left strip for system warnings & critical alerts
                     Rectangle {
@@ -444,9 +505,10 @@ PanelWindow {
                                             }
                                         }
 
-                                        Image {
+                                        Common.IconImage {
                                             id: hIcon
                                             anchors.fill: parent
+                                            sourceSize: 32
                                             source: {
                                                 const icon = groupCard.group.appIcon || ""
                                                 if (!icon) return ""
@@ -461,20 +523,15 @@ PanelWindow {
                                                 const qp = Quickshell.iconPath(icon, true)
                                                 return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                                             }
-                                            fillMode: Image.PreserveAspectFit
-                                            asynchronous: true
-                                            cache: false
-                                            sourceSize: Qt.size(32, 32)
-                                            visible: status === Image.Ready && source.toString().length > 0
                                         }
                                     }
 
                                     // App Name
                                     Text {
                                         text: groupCard.group.appName
-                                        color: centerWin.t.textPrimary
-                                        font.pixelSize: 11
-                                        font.bold: true
+                                        color: centerWin.t.textSecondary
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
                                         Layout.alignment: Qt.AlignVCenter
                                     }
 
@@ -591,12 +648,14 @@ PanelWindow {
                                 width: 22
                                 height: 22
                                 Layout.alignment: Qt.AlignVCenter
+                                opacity: (cardHover.hovered || groupDismissBtn.containsMouse) ? 1.0 : 0.45
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 6
-                                    color: groupDismissBtn.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                    radius: 11
+                                    color: groupDismissBtn.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.11)) : "transparent"
+                                    Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
                                 }
                                 Text {
                                     anchors.centerIn: parent
@@ -1367,15 +1426,15 @@ PanelWindow {
                         Text {
                             text: "No Notifications"
                             color: centerWin.t.textPrimary
-                            font.pixelSize: 13
-                            font.bold: true
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
                             Layout.alignment: Qt.AlignHCenter
                         }
 
                         Text {
-                            text: "You're all caught up!"
+                            text: Services.Notifications.doNotDisturb ? "Notifications are silenced" : "You're all caught up"
                             color: centerWin.t.textDisabled
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             Layout.alignment: Qt.AlignHCenter
                         }
                     }

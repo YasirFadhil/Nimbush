@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 import "components" as Components
@@ -27,9 +28,11 @@ Variants {
     readonly property bool showDynamicIsland: root.isIslands && ((Services.Config ? Services.Config.islandStyle : "expanded") !== "hidden")
 
     readonly property int barHeight: isMinimal ? 30 : (isUnified ? 38 : 36)
-    readonly property int barYOffset: isFloating 
-        ? (isBottom ? (root.height - barHeight - 6) : 6) 
-        : (isIslands ? (isBottom ? (root.height - barHeight - 4) : 4) : (isBottom ? (root.height - barHeight) : 0))
+    // The islands layout doubles as a macOS-style menu bar: flush to the top
+    // edge, with the Dynamic Island remaining independently layered above it.
+    readonly property int barYOffset: isFloating
+        ? (isBottom ? (root.height - barHeight - 6) : 6)
+        : (isIslands ? (isBottom ? (root.height - barHeight - 4) : 0) : (isBottom ? (root.height - barHeight) : 0))
 
     anchors {
         top: !root.isBottom
@@ -229,6 +232,7 @@ Variants {
                     id: workspaceIndicator
                     Layout.alignment: Qt.AlignVCenter
                     visible: Services.Config ? Services.Config.showWorkspaces : true
+                    maxMenuRightEdge: Math.max(200, (root.width - (root.showDynamicIsland ? dynamicIsland.reservedWidth : (centerClockContainer.visible ? centerClockContainer.width : 0))) / 2 - (root.isFloating ? 18 : (root.isUnified ? 16 : 12)) - 14)
 
                     readonly property real wsCenterX: workspaceIndicator.x + ((workspaceIndicator.implicitWidth > 0 ? workspaceIndicator.implicitWidth : workspaceIndicator.width) / 2)
                     readonly property real targetDx: (root.width / 2) - wsCenterX
@@ -245,6 +249,17 @@ Variants {
                         }
                     ]
                     opacity: Math.min(1.0, Math.max(0.0, root.barTransitionState * 1.35))
+                    layer.enabled: root.isIslands
+                    layer.samples: 4
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        shadowEnabled: true
+                        shadowColor: Services.Theme.isDark ? Qt.rgba(0, 0, 0, 0.62) : Qt.rgba(0, 0, 0, 0.72)
+                        shadowBlur: 0.90
+                        shadowHorizontalOffset: 0
+                        shadowVerticalOffset: 1
+                        autoPaddingEnabled: true
+                    }
                 }
 
                 Item {
@@ -279,6 +294,17 @@ Variants {
                         }
                     ]
                     opacity: Math.min(1.0, Math.max(0.0, root.barTransitionState * 1.35))
+                    layer.enabled: root.isIslands
+                    layer.samples: 4
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        shadowEnabled: true
+                        shadowColor: Services.Theme.isDark ? Qt.rgba(0, 0, 0, 0.62) : Qt.rgba(0, 0, 0, 0.72)
+                        shadowBlur: 0.90
+                        shadowHorizontalOffset: 0
+                        shadowVerticalOffset: 1
+                        autoPaddingEnabled: true
+                    }
                 }
             }
         }

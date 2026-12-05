@@ -11,6 +11,7 @@ import Quickshell.Widgets
 import Quickshell.Services.Mpris
 import "../../../services" as Services
 import "../../media" as MediaModule
+import "../../common" as Common
 
 Item {
     id: root
@@ -20,10 +21,31 @@ Item {
     // compositor (layer rule on the bar namespace). Alpha is higher than the dock's 0.38
     // because the island carries text and has to stay legible without blur.
     readonly property bool glassDark: Services.Theme.isDark
-    readonly property color glassFill: glassDark ? Qt.rgba(0.11, 0.11, 0.12, 0.88) : Qt.rgba(1, 1, 1, 0.82)
-    readonly property color glassBorder: glassDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.65)
-    readonly property color glassBorderStrong: glassDark ? Qt.rgba(1, 1, 1, 0.34) : Qt.rgba(1, 1, 1, 0.80)
+    readonly property color glassFill: glassDark ? Qt.rgba(0.03, 0.03, 0.05, 0.94) : Qt.rgba(1, 1, 1, 0.82)
+    readonly property color glassBorder: glassDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.65)
+    readonly property color glassBorderStrong: glassDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.80)
     readonly property color glassSpecular: glassDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.75)
+
+    // ----- One clock for the non-media morph -----
+    // The shell (width/height/radius), the privacy dot that is slaved to its width, and the
+    // expanded panels all key off this number, so they start and land together instead of
+    // each running its own 260/300/360/380 ms timer.
+    readonly property int morphMs: expanded ? 300 : 260
+
+    // ----- Media <-> wallpaper / sharing handoff -----
+    // The media card/pill runs its own flight (artwork, labels, 340 ms InOutSine). Wallpaper and
+    // sharing are different panels, so the media flight must not play for them, and the shell must
+    // use the normal clock while they are involved. mediaCardShown records whether the media card
+    // was the last expanded panel; modeSwitching marks the ~450 ms window after a mode change.
+    property bool mediaCardShown: false
+    property bool modeSwitching: false
+    Timer { id: modeSwitchTimer; interval: 450; onTriggered: root.modeSwitching = false }
+    function markModeSwitch() { modeSwitching = true; modeSwitchTimer.restart() }
+    readonly property bool mediaMorph: slot0Activity === "media" && !wallpaperMode && !dropWorkflowActive && !modeSwitching
+    onDropWorkflowActiveChanged: {
+        markModeSwitch()
+        if (dropWorkflowActive) mediaCardShown = false
+    }
 
     // ----- Public API & State -----
     property bool pinned: false
@@ -288,14 +310,15 @@ Item {
             const re = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g
             for (const rawLine of synced.split(/\r?\n/)) {
                 const text = rawLine.replace(/^\s*(?:\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\])+\s*/, "").trim()
-                if (!text) continue
                 re.lastIndex = 0
                 let match
                 while ((match = re.exec(rawLine)) !== null) {
                     const fraction = match[3] ? Number("0." + match[3]) : 0
+                    // A timestamp with no text marks a vocal pause (instrumental break / outro).
                     lines.push({
                         time: Number(match[1]) * 60 + Number(match[2]) + fraction,
-                        text: text
+                        text: text,
+                        gap: !text
                     })
                 }
             }
@@ -306,11 +329,48 @@ Item {
         }
 
         lines.sort((a, b) => a.time - b.time)
+
+        // Turn vocal pauses (intro, instrumental break, outro) into "music note" entries.
+        let finalLines = lines
+        if (synced) {
+            const gapMin = 4      // shortest silence (s) worth showing a music icon for
+            const gapAuto = 12    // gap between two sung lines (s) that implies an instrumental part
+            const totalLen = Number(root.activePlayer?.length ?? 0)
+            const out = []
+            const pushGap = (t) => {
+                if (out.length && out[out.length - 1].gap) return
+                out.push({ time: t, text: "", gap: true })
+            }
+            const firstSung = lines.find(l => !l.gap)
+            if (firstSung && firstSung.time >= gapMin) pushGap(0)
+
+            for (let i = 0; i < lines.length; i++) {
+                const l = lines[i]
+                let nextSung = null
+                for (let j = i + 1; j < lines.length; j++) {
+                    if (!lines[j].gap) { nextSung = lines[j]; break }
+                }
+                if (l.gap) {
+                    // Ignore blanks that only mark the end of a phrase (next line follows right away).
+                    if (nextSung && nextSung.time - l.time < gapMin) continue
+                    if (!nextSung && totalLen > 0 && totalLen - l.time < gapMin) continue
+                    pushGap(l.time)
+                    continue
+                }
+                out.push(l)
+                const nxt = lines[i + 1]
+                // No explicit blank in the LRC: infer an instrumental part from a long silence.
+                if (nxt && !nxt.gap && nxt.time - l.time > gapAuto) pushGap(l.time + 7)
+                if (!nxt && totalLen > 0 && totalLen - l.time > gapAuto) pushGap(l.time + 7)
+            }
+            finalLines = out
+        }
+
         root.mediaLyricsRaw = source
-        root.mediaLyricsLines = lines
+        root.mediaLyricsLines = finalLines
         root.mediaLyricsIndex = 0
         root.mediaLyricsDisplayIndex = 0
-        root.mediaLyricsError = lines.length ? "" : "No readable lyrics"
+        root.mediaLyricsError = finalLines.length ? "" : "No readable lyrics"
         root.updateMediaLyricsIndex()
     }
 
@@ -320,7 +380,10 @@ Item {
 
     function updateMediaLyricsIndex() {
         if (!root.mediaLyricsLines.length) return
-        const position = Number(root.activePlayer?.position ?? 0)
+        // Synced lyrics lead the audio by a hair: the line scrolls for ~420 ms, and a highlight that
+        // only starts moving at the timestamp always feels late.
+        const lead = root.mediaLyricsLines[0].time < 0 ? 0.0 : 0.3
+        const position = Number(root.activePlayer?.position ?? 0) + lead
         let next = 0
         if (root.mediaLyricsLines[0].time < 0) {
             const duration = Math.max(1, Number(root.activePlayer?.length ?? 1))
@@ -620,6 +683,10 @@ Item {
     property real mediaArtFlightX: 0.0
     property real mediaArtFlightY: 0.0
     property int activeNotifIndex: 0
+    // Slide used when the shown notification changes.
+    property real notifSwapX: 0
+    property var lastSwapNotifId: -1
+    NumberAnimation { id: notifSwapAnim; target: root; property: "notifSwapX"; to: 0; duration: 260; easing.type: Easing.OutCubic }
 
     // Inline Reply Type Zone State
     property bool replyMode: false
@@ -763,6 +830,7 @@ Item {
 
     onWallpaperModeChanged: {
         if (wallpaperMode) {
+            mediaCardShown = false
             Qt.callLater(() => {
                 if (islandWallList) {
                     islandWallList.forceActiveFocus()
@@ -783,7 +851,7 @@ Item {
     readonly property int islandHeight: island.height
 
     // Lockscreen compatibility
-    property bool allowOnLockscreen: true
+    property bool allowOnLockscreen: Services.Config ? Services.Config.islandAllowOnLockscreen : true
     readonly property bool lockBlocked: Boolean(Services.OverlayManager && (Services.OverlayManager.isLocked || Services.OverlayManager.isLockAbsorbing))
     property bool isUnlockHoldActive: false
     property bool isUnlockGlideActive: false
@@ -801,7 +869,7 @@ Item {
     // Notification model shortcuts
     readonly property var popupList: Services.Notifications.popupList
     readonly property int notifCount: popupList ? popupList.count : 0
-    readonly property bool notifActive: !(Services.Workspaces && Services.Workspaces.isFullscreen) && (notifCount > 0)
+    readonly property bool notifActive: (!Services.Config || Services.Config.islandNotifs) && !(Services.Workspaces && Services.Workspaces.isFullscreen) && (notifCount > 0)
     property int previousNotifCount: 0
     // Briefly hold a new notification so the privacy dot can begin its
     // satellite handoff before the notification takes over the main island.
@@ -995,10 +1063,25 @@ Item {
             return (b.time || 0) - (a.time || 0)
         })
 
-        // "sebelum baru ke kanan"
-        const rightItem = remaining.length > 0 ? remaining[0] : null
-        // "dan sebelumnya lagi ke kiri gitu"
-        const leftItem = remaining.length > 1 ? remaining[1] : null
+        // Stable slots (like Live Activities' leading/trailing): the two winners are still picked by
+        // priority/recency above, but WHICH SIDE they sit on depends on their type, not on arrival
+        // order, so a satellite that is already on screen never hops sides when another appears.
+        // Privacy + caps lock prefer the left, everything else the right; on a clash the
+        // lower-priority one takes the other side.
+        const sidePref = (t) => (t === "camera" || t === "recording" || t === "capslock") ? "left" : "right"
+        let rightItem = null
+        let leftItem = null
+        const picked = remaining.slice(0, 2)
+        for (let k = 0; k < picked.length; k++) {
+            const it = picked[k]
+            if (sidePref(it.type) === "right") {
+                if (!rightItem) rightItem = it
+                else leftItem = it
+            } else {
+                if (!leftItem) leftItem = it
+                else rightItem = it
+            }
+        }
 
         return { center: centerItem, right: rightItem, left: leftItem }
     }
@@ -1500,7 +1583,7 @@ Item {
     }
 
     function showSysHud(icon, title, detail, iconColor, customDuration) {
-        if (root.wallpaperMode) return
+        if (root.wallpaperMode || (Services.Config && !Services.Config.islandSysHud)) return
         sysHudIcon = icon
         sysHudTitle = title
         sysHudDetail = detail || ""
@@ -1938,6 +2021,7 @@ Item {
     }
 
     onCurrentNotifChanged: {
+        const oldIdx = activeNotifIndex
         replyMode = false
         activeReplyActionId = ""
         if (currentNotif && popupList) {
@@ -1950,6 +2034,26 @@ Item {
         } else {
             activeNotifIndex = 0
         }
+        // Slide the new notification in from the side it logically comes from (next -> right,
+        // previous -> left). Not for the first notification, which uses the island's own morph.
+        const newId = currentNotif ? currentNotif.notifId : -1
+        if (newId !== -1 && lastSwapNotifId !== -1 && newId !== lastSwapNotifId) {
+            notifSwapAnim.stop()
+            notifSwapX = (activeNotifIndex >= oldIdx ? 1 : -1) * 18
+            notifSwapAnim.start()
+        }
+        lastSwapNotifId = newId
+    }
+
+    // How many pending popups come from the same app as the one on screen (shown next to the name).
+    readonly property int currentGroupCount: {
+        if (!currentNotif || !popupList) return 0
+        let c = 0
+        for (let i = 0; i < popupList.count; i++) {
+            const n = popupList.get(i)
+            if (n && n.appName === currentNotif.appName) c++
+        }
+        return c
     }
 
     onReplyModeChanged: {
@@ -2093,7 +2197,12 @@ Item {
         }
         // The media card and its artwork share one timeline. This avoids competing
         // title, cover, and collapsed-label animations during the same state change.
-        if (root.slot0Activity === "media" && root.hasMedia && root.mediaPlaying && !root.lockBlocked && !root.overlayHandoffToMedia) {
+        // Expanding: only if it is not wallpaper/sharing that opens the island. Collapsing: only if
+        // the media card was really on screen (not wallpaper/sharing closing).
+        const mediaPanelInvolved = root.expanded
+            ? (!root.wallpaperMode && !root.dropWorkflowActive)
+            : root.mediaCardShown
+        if (root.slot0Activity === "media" && root.hasMedia && root.mediaPlaying && !root.lockBlocked && !root.overlayHandoffToMedia && mediaPanelInvolved) {
             const wasAnimating = mediaTransitionAnim.running || root.mediaTransitionActive
             mediaTransitionAnim.stop()
             // Title/artist x is pinned to 0 while the transition runs and then snaps to the
@@ -2115,6 +2224,11 @@ Item {
             root.mediaTransitionActive = false
             root.mediaTransitionProgress = root.expanded ? 0.0 : 1.0
             root.mediaTransitionCollapsing = !root.expanded
+            // Skipped flight (wallpaper/sharing closed): do what the flight's onFinished would.
+            if (!root.expanded && root.slot0Activity === "media" && root.mediaPlaying && !mediaPanelInvolved) {
+                root.mediaWasPeek = false
+                root.mediaCollapsedReady = true
+            }
         }
     }
 
@@ -2282,7 +2396,7 @@ Item {
         if (wallpaperMode) return 120
         if (slot0Activity === "syshud") return 54
         if (isMediaPeek) return 54
-        if (hasMedia) return mediaLyricsVisible ? 196 : 144
+        if (hasMedia) return mediaLyricsVisible ? 210 : 144
         return 52
     }
 
@@ -2332,6 +2446,7 @@ Item {
     }
 
     function collapse() {
+        if (wallpaperMode || dropWorkflowActive) markModeSwitch()
         if (root.isMediaPeek) {
             root.mediaWasPeek = true
         }
@@ -2353,6 +2468,8 @@ Item {
         if (wallpaperMode) {
             collapse()
         } else {
+            markModeSwitch()
+            wallpaperMode = true
             pinned = false
             autoExpanded = false
             autoCollapseTimer.stop()
@@ -2360,7 +2477,6 @@ Item {
             sysHudActive = false
             sysHudTimer.stop()
             manualCenterId = ""
-            wallpaperMode = true
             if (Services.Wallpaper && Services.Wallpaper.currentWallpaper) {
                 const cur = Services.Wallpaper.currentWallpaper
                 const list = wallpaperList || []
@@ -2511,6 +2627,7 @@ Item {
             ? (root.expanded ? root.calculatedExpandedHeight / 2 : root.collapsedHeight / 2)
             : Services.Theme.radiusLg
         radius: targetRadius
+        antialiasing: true
 
         color: root.glassFill
         border.color: {
@@ -2521,7 +2638,6 @@ Item {
         border.width: root.isCritical ? 1.5 : 1
 
         property real entranceScale: 1.0
-
         scale: entranceScale
 
         transform: [
@@ -2570,47 +2686,11 @@ Item {
             onTriggered: swallowPulseAnim.restart()
         }
 
-        SequentialAnimation {
-            id: swallowPulseAnim
-            NumberAnimation {
-                target: island
-                property: "entranceScale"
-                from: 1.0
-                to: 1.05
-                duration: 90
-                easing.type: Easing.OutQuad
-            }
-            NumberAnimation {
-                target: island
-                property: "entranceScale"
-                from: 1.05
-                to: 1.0
-                duration: 160
-                easing.type: Easing.OutBack
-                easing.overshoot: 1.15
-            }
-        }
+        // No scale pop on purpose: the island just morphs.
+        SequentialAnimation { id: swallowPulseAnim }
 
-        SequentialAnimation {
-            id: entranceAnim
-            NumberAnimation {
-                target: island
-                property: "entranceScale"
-                from: 1.0
-                to: 1.06
-                duration: 140
-                easing.type: Easing.OutQuad
-            }
-            NumberAnimation {
-                target: island
-                property: "entranceScale"
-                from: 1.06
-                to: 1.0
-                duration: 320
-                easing.type: Easing.OutBack
-                easing.overshoot: 1.15
-            }
-        }
+        // No scale pop on purpose: the island just morphs.
+        SequentialAnimation { id: entranceAnim }
 
         // Media uses a balanced in/out curve so opening and closing feel like
         // two directions of the same shape morph. Other island modes keep the
@@ -2620,31 +2700,31 @@ Item {
                 // 380 ms for media keeps the shell morph in sync with
                 // mediaTransitionAnim so artwork flight and label crossfade
                 // all finish at the same moment.
-                duration: root.lockBlocked ? 240 : (root.slot0Activity === "media" ? root.mediaFlightMs : (root.expanded ? 300 : 260))
-                easing.type: root.slot0Activity === "media" ? Easing.InOutSine : Easing.OutCubic
+                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 300 : 260))
+                easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
             }
         }
         Behavior on height {
             NumberAnimation {
-                duration: root.lockBlocked ? 240 : (root.slot0Activity === "media" ? root.mediaFlightMs : (root.expanded ? 300 : 260))
-                easing.type: root.slot0Activity === "media" ? Easing.InOutSine : Easing.OutCubic
+                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 300 : 260))
+                easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
             }
         }
         Behavior on radius {
             NumberAnimation {
-                duration: root.lockBlocked ? 240 : (root.slot0Activity === "media" ? root.mediaFlightMs : (root.expanded ? 280 : 240))
-                easing.type: root.slot0Activity === "media" ? Easing.InOutSine : Easing.OutCubic
+                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 300 : 260))
+                easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
             }
         }
         Behavior on border.color {
             ColorAnimation {
-                duration: 250
+                duration: root.morphMs
                 easing.type: Easing.OutCubic
             }
         }
         Behavior on border.width {
             NumberAnimation {
-                duration: 250
+                duration: root.morphMs
                 easing.type: Easing.OutCubic
             }
         }
@@ -2655,7 +2735,9 @@ Item {
             z: 0
             enabled: root.hasExpandContent && !root.dropWorkflowActive
             cursorShape: (root.hasExpandContent && !root.dropWorkflowActive) ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: root.togglePin()
+            // A click on the notification dismisses it (togglePin -> collapse). While composing a
+            // reply it does nothing, so a stray click cannot throw the draft away.
+            onClicked: { if (!(root.notifActive && root.replyMode)) root.togglePin() }
         }
 
         // Global DropArea over Island
@@ -2663,6 +2745,7 @@ Item {
             id: islandDropArea
             anchors.fill: parent
             z: 5
+            enabled: !Services.Config || Services.Config.islandDropSend
             onEntered: (drag) => {
                 dropExitDebounceTimer.stop()
                 root.extractDropDetails(drag.urls)
@@ -2832,16 +2915,16 @@ Item {
             // the island's exact curve (mediaFlightMs, InOutSine), otherwise it drifts off the capsule edge.
             Behavior on width {
                 NumberAnimation {
-                    duration: root.slot0Activity === "media" ? root.mediaFlightMs : 380
-                    easing.type: root.slot0Activity === "media" ? Easing.InOutSine : Easing.InOutCubic
+                    duration: root.mediaMorph ? root.mediaFlightMs : root.morphMs
+                    easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
                 }
             }
             Behavior on x {
                 // Same duration/curve as width above; mismatched ones stretched the capsule into a
                 // ghost oval while it moved to its satellite slot.
                 NumberAnimation {
-                    duration: root.slot0Activity === "media" ? root.mediaFlightMs : 380
-                    easing.type: root.slot0Activity === "media" ? Easing.InOutSine : Easing.InOutCubic
+                    duration: root.mediaMorph ? root.mediaFlightMs : root.morphMs
+                    easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
                 }
             }
 
@@ -2930,9 +3013,11 @@ Item {
 
             Behavior on opacity {
                 enabled: !root.mediaTransitionActive
-                // Appear slower (OutCubic) so icon settles after the island opens;
-                // disappear quickly (InQuad) before the island starts expanding.
-                NumberAnimation { duration: statusIconContainer.activeState ? 260 : 180; easing.type: statusIconContainer.activeState ? Easing.OutCubic : Easing.InQuad }
+                // Arrive once the shell has mostly settled, leave at once before it starts moving.
+                SequentialAnimation {
+                    PauseAnimation { duration: statusIconContainer.activeState ? 80 : 0 }
+                    NumberAnimation { duration: statusIconContainer.activeState ? 220 : 120; easing.type: statusIconContainer.activeState ? Easing.OutCubic : Easing.InQuad }
+                }
             }
             Behavior on scale {
                 enabled: !root.mediaTransitionActive
@@ -3164,7 +3249,10 @@ Item {
             // Match the collapsed-text fade timing so visualizer and label arrive together.
             Behavior on opacity {
                 enabled: !root.mediaTransitionActive
-                NumberAnimation { duration: mediaVisualizer.activeState ? 220 : 180; easing.type: Easing.OutCubic }
+                SequentialAnimation {
+                    PauseAnimation { duration: mediaVisualizer.activeState ? 80 : 0 }
+                    NumberAnimation { duration: mediaVisualizer.activeState ? 220 : 140; easing.type: Easing.OutCubic }
+                }
             }
             Behavior on scale {
                 enabled: !root.mediaTransitionActive
@@ -3204,11 +3292,13 @@ Item {
                 // label cuts out/in exactly when the flight takes over/lands instead of
                 // fading on its own (that fade showed up as a ghost under the flight).
                 enabled: !root.mediaTransitionActive && !root.mediaFlightEnabled
-                NumberAnimation {
-                    // Fade in after island has started expanding (OutCubic),
-                    // fade out quickly before island collapses (InQuad).
-                    duration: root.mediaStopping ? 200 : (collapsedTextContainer.activeState ? 260 : 180)
-                    easing.type: root.mediaStopping ? Easing.InQuad : (collapsedTextContainer.activeState ? Easing.OutCubic : Easing.InCubic)
+                SequentialAnimation {
+                    // Arrive once the shell has mostly settled, leave quickly before it moves.
+                    PauseAnimation { duration: (collapsedTextContainer.activeState && !root.mediaStopping) ? 80 : 0 }
+                    NumberAnimation {
+                        duration: root.mediaStopping ? 200 : (collapsedTextContainer.activeState ? 240 : 140)
+                        easing.type: root.mediaStopping ? Easing.InQuad : (collapsedTextContainer.activeState ? Easing.OutCubic : Easing.InCubic)
+                    }
                 }
             }
             Behavior on scale {
@@ -3331,8 +3421,7 @@ Item {
                     property: "y"
                     to: 0
                     duration: 320
-                    easing.type: Easing.OutBack
-                    easing.overshoot: 1.15
+                    easing.type: Easing.OutCubic
                 }
                 NumberAnimation {
                     target: slotB
@@ -3364,8 +3453,7 @@ Item {
                     property: "y"
                     to: 0
                     duration: 320
-                    easing.type: Easing.OutBack
-                    easing.overshoot: 1.15
+                    easing.type: Easing.OutCubic
                 }
                 NumberAnimation {
                     target: slotA
@@ -3422,8 +3510,27 @@ Item {
             enabled: activeState
             z: 1
 
-            Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
-            Behavior on scale   { NumberAnimation { duration: 360; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
+            transform: Translate { x: root.notifSwapX }
+
+            Behavior on opacity {
+                id: notifOpacityB
+                SequentialAnimation {
+                    // In: wait until the shell is roughly half open, then fade. Out: leave at once,
+                    // before the shell starts shrinking, so nothing is ever squeezed.
+                    PauseAnimation { duration: notifOpacityB.targetValue > 0.5 ? 70 : 0 }
+                    NumberAnimation {
+                        duration: notifOpacityB.targetValue > 0.5 ? root.morphMs - 90 : 110
+                        easing.type: notifOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InQuad
+                    }
+                }
+            }
+            Behavior on scale {
+                id: notifScaleB
+                NumberAnimation {
+                    duration: notifScaleB.targetValue > 0.95 ? root.morphMs : 140
+                    easing.type: Easing.OutCubic
+                }
+            }
 
             // Header: Icon, AppName, Queue Indicator, Controls & Close
             RowLayout {
@@ -3436,9 +3543,11 @@ Item {
                     implicitHeight: 20
                     Layout.alignment: Qt.AlignVCenter
 
-                    Image {
+                    Common.IconImage {
                         id: appIconImg
                         anchors.fill: parent
+                        sourceSize: 40
+                        allowTint: !(root.currentNotif && root.currentNotif.image)
                         source: {
                             if (!root.currentNotif) return ""
                             const src = root.currentNotif.image || root.currentNotif.appIcon || ""
@@ -3454,11 +3563,6 @@ Item {
                             const qp = Quickshell.iconPath(src, true)
                             return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                         }
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        cache: true
-                        sourceSize: Qt.size(40, 40)
-                        visible: status === Image.Ready && source.toString().length > 0
                     }
 
                     Text {
@@ -3473,7 +3577,8 @@ Item {
 
                 // App Name
                 Text {
-                    text: root.currentNotif ? root.currentNotif.appName : ""
+                    text: (root.currentNotif ? root.currentNotif.appName : "")
+                        + (root.currentGroupCount > 1 ? "  ·  " + root.currentGroupCount : "")
                     color: Services.Theme.textSecondary
                     font.pixelSize: 11
                     font.bold: true
@@ -3487,7 +3592,27 @@ Item {
                     visible: root.notifCount > 1 && !root.replyMode
                     Layout.alignment: Qt.AlignVCenter
 
+                    Row {
+                        spacing: 4
+                        visible: root.notifCount <= 5
+                        Layout.alignment: Qt.AlignVCenter
+                        Repeater {
+                            model: root.notifCount
+                            Rectangle {
+                                required property int index
+                                width: index === root.activeNotifIndex ? 14 : 5
+                                height: 5
+                                radius: 2.5
+                                color: index === root.activeNotifIndex ? Services.Theme.textPrimary : Services.Theme.textSecondary
+                                opacity: index === root.activeNotifIndex ? 1.0 : 0.45
+                                Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                            }
+                        }
+                    }
+
                     Rectangle {
+                        visible: root.notifCount > 5
                         color: Services.Theme.surfaceVariant
                         radius: 8
                         implicitWidth: queueText.implicitWidth + 10
@@ -3532,38 +3657,6 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: (mouse) => { root.nextNotif(); mouse.accepted = true }
-                        }
-                    }
-                }
-
-                // Dismiss Button (X)
-                Rectangle {
-                    implicitWidth: 20; implicitHeight: 20
-                    radius: 10
-                    color: dismissBtnMouse.containsMouse ? Services.Theme.danger : Services.Theme.surfaceVariant
-                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                    Layout.alignment: Qt.AlignVCenter
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "✕"
-                        color: dismissBtnMouse.containsMouse ? "#ffffff" : Services.Theme.textPrimary
-                        font.pixelSize: 10
-                        font.bold: true
-                        Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                    }
-
-                    MouseArea {
-                        id: dismissBtnMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: (mouse) => {
-                            if (root.currentNotif) {
-                                root.replyMode = false
-                                Services.Notifications.dismiss(root.currentNotif.notifId)
-                            }
-                            mouse.accepted = true
                         }
                     }
                 }
@@ -3794,8 +3887,25 @@ Item {
             enabled: activeState
             z: 1
 
-            Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
-            Behavior on scale   { NumberAnimation { duration: 360; easing.type: Easing.OutBack } }
+            Behavior on opacity {
+                id: hudOpacityB
+                SequentialAnimation {
+                    // In: wait until the shell is roughly half open, then fade. Out: leave at once,
+                    // before the shell starts shrinking, so nothing is ever squeezed.
+                    PauseAnimation { duration: hudOpacityB.targetValue > 0.5 ? 70 : 0 }
+                    NumberAnimation {
+                        duration: hudOpacityB.targetValue > 0.5 ? root.morphMs - 90 : 110
+                        easing.type: hudOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InQuad
+                    }
+                }
+            }
+            Behavior on scale {
+                id: hudScaleB
+                NumberAnimation {
+                    duration: hudScaleB.targetValue > 0.95 ? root.morphMs : 140
+                    easing.type: Easing.OutCubic
+                }
+            }
 
             Rectangle {
                 id: sysHudBubble
@@ -3821,8 +3931,8 @@ Item {
                         NumberAnimation { target: sysHudBubbleScale; property: "yScale"; to: 1.15; duration: 90; easing.type: Easing.OutQuad }
                     }
                     ParallelAnimation {
-                        NumberAnimation { target: sysHudBubbleScale; property: "xScale"; to: 1.0; duration: 200; easing.type: Easing.OutBack }
-                        NumberAnimation { target: sysHudBubbleScale; property: "yScale"; to: 1.0; duration: 200; easing.type: Easing.OutBack }
+                        NumberAnimation { target: sysHudBubbleScale; property: "xScale"; to: 1.0; duration: 200; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: sysHudBubbleScale; property: "yScale"; to: 1.0; duration: 200; easing.type: Easing.OutCubic }
                     }
                 }
 
@@ -3882,7 +3992,7 @@ Item {
                 ParallelAnimation {
                     id: hudSlotAAnimIn
                     NumberAnimation { target: hudSlotA; property: "opacity"; from: 0.0; to: 1.0; duration: 220; easing.type: Easing.OutCubic }
-                    NumberAnimation { target: hudSlotA; property: "scale"; from: 0.4; to: 1.0; duration: 260; easing.type: Easing.OutBack }
+                    NumberAnimation { target: hudSlotA; property: "scale"; from: 0.4; to: 1.0; duration: 260; easing.type: Easing.OutCubic }
                 }
                 ParallelAnimation {
                     id: hudSlotAAnimOut
@@ -3893,7 +4003,7 @@ Item {
                 ParallelAnimation {
                     id: hudSlotBAnimIn
                     NumberAnimation { target: hudSlotB; property: "opacity"; from: 0.0; to: 1.0; duration: 220; easing.type: Easing.OutCubic }
-                    NumberAnimation { target: hudSlotB; property: "scale"; from: 0.4; to: 1.0; duration: 260; easing.type: Easing.OutBack }
+                    NumberAnimation { target: hudSlotB; property: "scale"; from: 0.4; to: 1.0; duration: 260; easing.type: Easing.OutCubic }
                 }
                 ParallelAnimation {
                     id: hudSlotBAnimOut
@@ -3917,7 +4027,7 @@ Item {
                     visible: opacity > 0.01
 
                     Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutQuad } }
-                    Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+                    Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                     Behavior on rotation { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                 }
             }
@@ -3959,7 +4069,7 @@ Item {
                 : 336
             height: (root.isMediaPeek || (root.mediaWasPeek && !root.expanded))
                 ? 34
-                : (root.mediaLyricsVisible ? 172 : 120)
+                : (root.mediaLyricsVisible ? 186 : 120)
             Behavior on height {
                 // Keep in sync with the island shell morph (340ms InOutSine) so mediaView
                 // never exceeds the island boundary mid-animation and gets clipped.
@@ -3975,6 +4085,20 @@ Item {
             // Keep this canvas opaque while it is clipped by the changing island shell.
             // The album artwork itself is the single moving object; text fades separately.
             opacity: (activeState || root.mediaTransitionActive) ? 1.0 : 0.0
+            onActiveStateChanged: if (activeState) root.mediaCardShown = true
+            // Only while swapping with wallpaper/sharing. The media flight keeps its hard 0/1 on
+            // purpose (the card must stay opaque inside the morphing shell).
+            Behavior on opacity {
+                id: mediaViewOpacityB
+                enabled: (root.wallpaperMode || root.dropWorkflowActive || root.modeSwitching) && !root.mediaTransitionActive
+                SequentialAnimation {
+                    PauseAnimation { duration: mediaViewOpacityB.targetValue > 0.5 ? 70 : 0 }
+                    NumberAnimation {
+                        duration: mediaViewOpacityB.targetValue > 0.5 ? root.morphMs - 90 : 110
+                        easing.type: mediaViewOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InQuad
+                    }
+                }
+            }
             scale: 1.0
             transformOrigin: Item.Center
             enabled: activeState
@@ -4394,7 +4518,9 @@ Item {
                             enabled: !root.mediaTransitionActive && !root.mediaFlightEnabled
                             NumberAnimation { duration: 200; easing.type: Easing.InOutQuad }
                         }
-                        layer.enabled: true
+                        // Off-screen layer only while the label really overflows (fade > 0 starts past
+                        // 4px). Otherwise it reallocated a texture every frame of the width morph.
+                        layer.enabled: mediaTitleText.maxScroll > 4
                         layer.smooth: true
                         layer.effect: MultiEffect { maskEnabled: true; maskSource: titleFadeMask }
 
@@ -4430,7 +4556,7 @@ Item {
                         visible: mediaInfoCol.fullArtist.length > 0
                         implicitHeight: mediaArtistText.implicitHeight
                         clip: true
-                        layer.enabled: true
+                        layer.enabled: mediaArtistText.maxScroll > 4
                         layer.smooth: true
                         layer.effect: MultiEffect { maskEnabled: true; maskSource: artistFadeMask }
                         // Peek shows the artist under the title too. peekShape keeps it up while the
@@ -4487,8 +4613,9 @@ Item {
                         Item {
                             width: 26; height: 20
                             Rectangle {
-                                anchors.fill: parent; radius: 7
-                                color: (volBtnArea.containsMouse || root.mediaVolHudOpen) ? Services.Theme.surfaceVariant : "transparent"
+                                anchors.fill: parent; radius: 10
+                                color: root.mediaVolHudOpen ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.18)
+                                                            : (volBtnArea.containsMouse ? Services.Theme.surfaceVariant : "transparent")
                                 Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
                             }
                             Text {
@@ -4515,7 +4642,7 @@ Item {
                             width: 24; height: 20
                             visible: root.activePlayer?.canRaise ?? false
                             Rectangle {
-                                anchors.fill: parent; radius: 7
+                                anchors.fill: parent; radius: 10
                                 color: opnArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
                                 Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
                             }
@@ -4539,7 +4666,7 @@ Item {
                             width: root.mediaSleepMinutes > 0 ? 48 : 26; height: 20
                             Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                             Rectangle {
-                                anchors.fill: parent; radius: 7
+                                anchors.fill: parent; radius: 10
                                 color: root.mediaSleepMinutes > 0 ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.18)
                                                                    : (slpArea.containsMouse ? Services.Theme.surfaceVariant : "transparent")
                                 Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
@@ -4575,7 +4702,7 @@ Item {
                             width: 48; height: 20
                             Rectangle {
                                 anchors.fill: parent
-                                radius: 7
+                                radius: 10
                                 color: root.mediaLyricsVisible ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.18)
                                                                : (lyricsArea.containsMouse ? Services.Theme.surfaceVariant : "transparent")
                                 Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -4644,13 +4771,22 @@ Item {
                         // Full card width (not the narrow lane beside the cover) so the active
                         // line sits on the island's centre line. Height follows the same eased
                         // timeline as the header / mediaView, so the sum never drifts mid-morph.
-                        Layout.preferredHeight: root.mediaLyricsVisible ? 78 : 0
+                        Layout.preferredHeight: root.mediaLyricsVisible ? 92 : 0
                         Behavior on Layout.preferredHeight {
                             NumberAnimation { duration: root.mediaFlightMs; easing.type: Easing.InOutSine }
                         }
                         visible: !mediaView.peekShape && (root.mediaLyricsVisible || opacity > 0.01)
                         opacity: (root.mediaLyricsVisible && !mediaView.peekShape) ? 1.0 : 0.0
-                        Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
+                        Behavior on opacity {
+                            id: lyricsViewportOpacityB
+                            SequentialAnimation {
+                                PauseAnimation { duration: lyricsViewportOpacityB.targetValue > 0.5 ? 120 : 0 }
+                                NumberAnimation {
+                                    duration: lyricsViewportOpacityB.targetValue > 0.5 ? 240 : 120
+                                    easing.type: lyricsViewportOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InQuad
+                                }
+                            }
+                        }
                         clip: true
 
                         ListView {
@@ -4658,6 +4794,8 @@ Item {
                             anchors.fill: parent
                             clip: true
                             interactive: false
+                            opacity: root.mediaLyricsLines.length > 0 ? 1.0 : 0.0
+                            Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.InOutQuad } }
                             boundsBehavior: Flickable.StopAtBounds
                             model: root.mediaLyricsLines.length
                             currentIndex: root.mediaLyricsLines.length > 0
@@ -4670,8 +4808,10 @@ Item {
                             readonly property real lineH: 22
                             highlightFollowsCurrentItem: true
                             highlightRangeMode: ListView.StrictlyEnforceRange
-                            preferredHighlightBegin: Math.max(0, (height - lineH) / 2)
-                            preferredHighlightEnd: Math.min(height, (height + lineH) / 2)
+                            // Active line may wrap onto several rows, so centre using its real height.
+                            readonly property real activeH: currentItem ? currentItem.height : lineH
+                            preferredHighlightBegin: Math.max(0, (height - activeH) / 2)
+                            preferredHighlightEnd: Math.min(height, (height + activeH) / 2)
                             highlightMoveDuration: 420
                             highlightMoveVelocity: -1
 
@@ -4679,44 +4819,82 @@ Item {
                                 id: lyricsLineDelegate
                                 required property int index
                                 width: lyricsLineView.width
-                                height: lyricsLineView.lineH
+                                // Height follows the wrapped text (fixed once the width is known,
+                                // never animated), so long lyrics stack downwards instead of being cut.
+                                height: Math.max(lyricsLineView.lineH, lyricText.implicitHeight + 4)
                                 readonly property int lineDistance: Math.abs(index - lyricsLineView.currentIndex)
 
                                 Text {
-                                    anchors.fill: parent
+                                    id: lyricText
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    anchors.verticalCenter: parent.verticalCenter
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
-                                    text: String(root.mediaLyricsLines[lyricsLineDelegate.index]
-                                        ? root.mediaLyricsLines[lyricsLineDelegate.index].text : "")
+                                    text: {
+                                        const l = root.mediaLyricsLines[lyricsLineDelegate.index]
+                                        if (!l) return ""
+                                        return l.gap ? "♪ ♪ ♪" : String(l.text)
+                                    }
                                     color: lyricsLineDelegate.lineDistance === 0
                                         ? Services.Theme.textPrimary : Services.Theme.textSecondary
-                                    opacity: lyricsLineDelegate.lineDistance === 0
-                                        ? 1.0 : (lyricsLineDelegate.lineDistance === 1 ? 0.52 : 0.12)
+                                    opacity: lyricsLineDelegate.lineDistance === 0 ? 1.0
+                                        : (lyricsLineDelegate.lineDistance === 1 ? 0.52
+                                        : (lyricsLineDelegate.lineDistance === 2 ? 0.24 : 0.10))
                                     // Fixed font size + weight: size/weight changes re-layout the text
                                     // every frame and make it shimmer. Scale does the emphasis instead.
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
                                     elide: Text.ElideRight
-                                    wrapMode: Text.NoWrap
                                     transformOrigin: Item.Center
                                     scale: lyricsLineDelegate.lineDistance === 0 ? 1.0 : 0.78
 
+                                    // Same duration + curve as the ListView scroll (highlightMoveDuration), so a
+                                    // line grows/brightens exactly as it travels to the centre.
                                     Behavior on scale {
-                                        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+                                        NumberAnimation { duration: 420; easing.type: Easing.InOutQuad }
                                     }
                                     Behavior on opacity {
-                                        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+                                        NumberAnimation { duration: 420; easing.type: Easing.InOutQuad }
                                     }
                                     Behavior on color {
-                                        ColorAnimation { duration: 320; easing.type: Easing.OutCubic }
+                                        ColorAnimation { duration: 420; easing.type: Easing.InOutQuad }
                                     }
                                 }
                             }
                         }
 
+                        // Soft edges: lines are clipped by the viewport, so fade them into the card.
+                        Rectangle {
+                            anchors { left: parent.left; right: parent.right; top: parent.top }
+                            height: 16
+                            z: 2
+                            visible: root.mediaLyricsLines.length > 0
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.glassFill }
+                                GradientStop { position: 1.0; color: Qt.rgba(root.glassFill.r, root.glassFill.g, root.glassFill.b, 0) }
+                            }
+                        }
+                        Rectangle {
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                            height: 16
+                            z: 2
+                            visible: root.mediaLyricsLines.length > 0
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: Qt.rgba(root.glassFill.r, root.glassFill.g, root.glassFill.b, 0) }
+                                GradientStop { position: 1.0; color: root.glassFill }
+                            }
+                        }
+
                         Text {
                             anchors.fill: parent
-                            visible: root.mediaLyricsLines.length === 0
+                            opacity: root.mediaLyricsLines.length === 0 ? 1.0 : 0.0
+                            visible: opacity > 0.01
+                            Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.InOutQuad } }
                             text: root.mediaLyricsLoading
                                 ? "Finding lyrics…"
                                 : (root.mediaLyricsError !== "" ? root.mediaLyricsError : "Waiting for lyrics")
@@ -4743,6 +4921,8 @@ Item {
                             NumberAnimation { duration: root.expanded ? 240 : 120; easing.type: root.expanded ? Easing.OutCubic : Easing.InQuad }
                         }
 
+                        HoverHandler { id: progHover }
+
                         Text {
                             id: posLabel
                             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
@@ -4750,7 +4930,7 @@ Item {
                             color: Services.Theme.textSecondary
                             font.pixelSize: 10
                             font.family: Services.Theme.fontMono
-                            opacity: root.mediaVolHudOpen ? 0.0 : 1.0
+                            opacity: root.mediaVolHudOpen ? 0.0 : (progHover.hovered ? 1.0 : 0.6)
                             Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                         }
 
@@ -4767,7 +4947,7 @@ Item {
                             color: durArea.containsMouse ? Services.Theme.textPrimary : Services.Theme.textSecondary
                             font.pixelSize: 10
                             font.family: Services.Theme.fontMono
-                            opacity: root.mediaVolHudOpen ? 0.0 : 1.0
+                            opacity: root.mediaVolHudOpen ? 0.0 : (progHover.hovered ? 1.0 : 0.6)
                             Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                             Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
@@ -4793,7 +4973,8 @@ Item {
                             isPlaying: root.mediaPlaying && mediaView.activeState
                             waveColor: Services.Theme.accent
                             trackColor: Services.Theme.surfaceVariant
-                            lineWidth: 2.4
+                            lineWidth: progHover.hovered ? 3.2 : 2.4
+                            Behavior on lineWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                             position: root.activePlayer?.position ?? 0
                             duration: root.activePlayer?.length ?? 0
                             opacity: root.mediaVolHudOpen ? 0.0 : 1.0
@@ -4850,27 +5031,30 @@ Item {
                                     verticalCenter: parent.verticalCenter
                                 }
                                 height: 20
+                                property real trackH: (volDrag.containsMouse || volDrag.pressed) ? 6 : 4
+                                Behavior on trackH { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width; height: 4; radius: 2
+                                    width: parent.width; height: volTrack.trackH; radius: height / 2
                                     color: Services.Theme.surfaceVariant
                                 }
                                 Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width * root.mediaVolume; height: 4; radius: 2
+                                    width: parent.width * root.mediaVolume; height: volTrack.trackH; radius: height / 2
                                     color: root.mediaMuted ? Services.Theme.textSecondary : Services.Theme.accent
                                     Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
                                 }
                                 Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     x: Math.max(0, Math.min(parent.width - width, parent.width * root.mediaVolume - width / 2))
-                                    width: volDrag.pressed ? 14 : 11; height: width; radius: width / 2
+                                    width: volDrag.pressed ? 14 : (volDrag.containsMouse ? 12 : 10); height: width; radius: width / 2
                                     color: "#ffffff"
                                     Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                 }
                                 MouseArea {
                                     id: volDrag
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     preventStealing: true
                                     cursorShape: Qt.PointingHandCursor
                                     onPressedChanged: root.mediaVolDragging = pressed
@@ -4917,11 +5101,6 @@ Item {
                             Item {
                                 implicitWidth: 28; implicitHeight: 26
                                 visible: root.activePlayer?.canSeek ?? false
-                                Rectangle {
-                                    anchors.fill: parent; radius: 8
-                                    color: sbArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                }
                                 Text {
                                     anchors.centerIn: parent
                                     text: "\u221210"
@@ -4932,7 +5111,7 @@ Item {
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                 }
                                 scale: sbArea.pressed ? 0.9 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
+                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 MouseArea {
                                     id: sbArea; anchors.fill: parent; hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -4943,19 +5122,25 @@ Item {
                             Item {
                                 implicitWidth: 26; implicitHeight: 26
                                 visible: root.activePlayer?.shuffleSupported ?? false
-                                Rectangle {
-                                    anchors.fill: parent; radius: 8
-                                    color: shArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                }
                                 Text {
                                     anchors.centerIn: parent
                                     text: Services.Icons.mediaShuffle
                                     font.family: Services.Theme.fontSymbols
                                     font.pixelSize: 12
-                                    color: (root.activePlayer?.shuffle ?? false) ? Services.Theme.accent : Services.Theme.textSecondary
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                    color: (root.activePlayer?.shuffle ?? false) ? Services.Theme.accent : (shArea.containsMouse ? Services.Theme.textPrimary : Services.Theme.textSecondary)
+                                    Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
                                 }
+                                Rectangle {
+                                    width: 3; height: 3; radius: 1.5
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 1
+                                    color: Services.Theme.accent
+                                    opacity: (root.activePlayer?.shuffle ?? false) ? 1.0 : 0.0
+                                    Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                }
+                                scale: shArea.pressed ? 0.9 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 MouseArea {
                                     id: shArea; anchors.fill: parent; hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -4969,7 +5154,7 @@ Item {
                         // ---- centre transport ----
                         Row {
                             Layout.alignment: Qt.AlignVCenter
-                            spacing: 18
+                            spacing: 22
 
                             // Previous
                             Item {
@@ -4977,12 +5162,7 @@ Item {
                                 implicitWidth: 34; implicitHeight: 34
                                 opacity: ((root.activePlayer?.canGoPrevious ?? false) ? 1 : 0.3) * root.mediaCtrlRealOpacity
                                 scale: prvArea.pressed ? 0.88 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
-                                Rectangle {
-                                    anchors.fill: parent; radius: 17
-                                    color: prvArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                }
+                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 QuadIcon {
                                     anchors.centerIn: parent
                                     qa: root.icoPrevA
@@ -5003,14 +5183,17 @@ Item {
                                 id: playGlassBtn
                                 implicitWidth: 38; implicitHeight: 38
                                 opacity: root.mediaCtrlRealOpacity
-                                radius: 19
+                                // Circle when paused, rounded square while playing; the shape change rides
+                                // the same moment as the play/pause glyph morph.
+                                radius: root.mediaPlaying ? 14 : 19
+                                Behavior on radius { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                                 color: playArea.pressed
                                     ? Qt.darker(Services.Theme.accent, 1.15)
                                     : (playArea.containsMouse ? Qt.lighter(Services.Theme.accent, 1.08) : Services.Theme.accent)
                                 Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-                                scale: playArea.pressed ? 0.92 : (playArea.containsMouse ? 1.05 : 1.0)
-                                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
+                                scale: playArea.pressed ? 0.94 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
                                 QuadIcon {
                                     anchors.centerIn: parent
@@ -5035,12 +5218,7 @@ Item {
                                 implicitWidth: 34; implicitHeight: 34
                                 opacity: ((root.activePlayer?.canGoNext ?? false) ? 1 : 0.3) * root.mediaCtrlRealOpacity
                                 scale: nxtArea.pressed ? 0.88 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
-                                Rectangle {
-                                    anchors.fill: parent; radius: 17
-                                    color: nxtArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                }
+                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 QuadIcon {
                                     anchors.centerIn: parent
                                     qa: root.icoNextA
@@ -5069,11 +5247,6 @@ Item {
                             Item {
                                 implicitWidth: 28; implicitHeight: 26
                                 visible: root.activePlayer?.canSeek ?? false
-                                Rectangle {
-                                    anchors.fill: parent; radius: 8
-                                    color: sfArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                }
                                 Text {
                                     anchors.centerIn: parent
                                     text: "+10"
@@ -5084,7 +5257,7 @@ Item {
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                 }
                                 scale: sfArea.pressed ? 0.9 : 1.0
-                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
+                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 MouseArea {
                                     id: sfArea; anchors.fill: parent; hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -5095,19 +5268,25 @@ Item {
                             Item {
                                 implicitWidth: 26; implicitHeight: 26
                                 visible: root.activePlayer?.loopSupported ?? false
-                                Rectangle {
-                                    anchors.fill: parent; radius: 8
-                                    color: rpArea.containsMouse ? Services.Theme.surfaceVariant : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                }
                                 Text {
                                     anchors.centerIn: parent
                                     font.family: Services.Theme.fontSymbols
                                     font.pixelSize: 12
                                     text: (root.activePlayer?.loop ?? MprisLoopState.None) === MprisLoopState.Track ? Services.Icons.mediaLoopOne : Services.Icons.mediaLoopAll
                                     color: (root.activePlayer?.loop ?? MprisLoopState.None) !== MprisLoopState.None ? Services.Theme.accent : (rpArea.containsMouse ? Services.Theme.textPrimary : Services.Theme.textSecondary)
-                                    Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                    Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
                                 }
+                                Rectangle {
+                                    width: 3; height: 3; radius: 1.5
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 1
+                                    color: Services.Theme.accent
+                                    opacity: (root.activePlayer?.loop ?? MprisLoopState.None) !== MprisLoopState.None ? 1.0 : 0.0
+                                    Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                }
+                                scale: rpArea.pressed ? 0.9 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                 MouseArea {
                                     id: rpArea; anchors.fill: parent; hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -5477,8 +5656,25 @@ Item {
             enabled: activeState
             z: 1
 
-            Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
-            Behavior on scale   { NumberAnimation { duration: 360; easing.type: Easing.OutBack } }
+            Behavior on opacity {
+                id: wallOpacityB
+                SequentialAnimation {
+                    // In: wait until the shell is roughly half open, then fade. Out: leave at once,
+                    // before the shell starts shrinking, so nothing is ever squeezed.
+                    PauseAnimation { duration: wallOpacityB.targetValue > 0.5 ? 70 : 0 }
+                    NumberAnimation {
+                        duration: wallOpacityB.targetValue > 0.5 ? root.morphMs - 90 : 110
+                        easing.type: wallOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InQuad
+                    }
+                }
+            }
+            Behavior on scale {
+                id: wallScaleB
+                NumberAnimation {
+                    duration: wallScaleB.targetValue > 0.95 ? root.morphMs : 140
+                    easing.type: Easing.OutCubic
+                }
+            }
 
             // Row 1: Minimal Header
             RowLayout {
@@ -5838,16 +6034,38 @@ Item {
             enabled: activeState
             z: 10
 
-            Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutQuad } }
-            Behavior on scale   { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+            Behavior on opacity {
+                id: dropOpacityB
+                SequentialAnimation {
+                    // In: wait until the shell is roughly half open, then fade. Out: leave at once,
+                    // before the shell starts shrinking, so nothing is ever squeezed.
+                    PauseAnimation { duration: dropOpacityB.targetValue > 0.5 ? 70 : 0 }
+                    NumberAnimation {
+                        duration: dropOpacityB.targetValue > 0.5 ? root.morphMs - 90 : 110
+                        easing.type: dropOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InQuad
+                    }
+                }
+            }
+            Behavior on scale {
+                id: dropScaleB
+                NumberAnimation {
+                    duration: dropScaleB.targetValue > 0.95 ? root.morphMs : 140
+                    easing.type: Easing.OutCubic
+                }
+            }
 
             // ─── Sub-View 1: Compact destination chooser ───
             ColumnLayout {
                 id: dropChooserView
                 anchors.fill: parent
                 spacing: 6
-                visible: root.showDropChooser
-                enabled: visible
+                property real show: root.showDropChooser ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
+                scale: 0.97 + 0.03 * show
+                transformOrigin: Item.Center
+                enabled: root.showDropChooser
 
                 // Header
                 RowLayout {
@@ -6196,7 +6414,12 @@ Item {
                 id: localSendHandoffView
                 anchors.fill: parent
                 spacing: 12
-                visible: root.showDropHandoff
+                property real show: root.showDropHandoff ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
+                scale: 0.97 + 0.03 * show
+                transformOrigin: Item.Center
 
                 readonly property string previewUrl: (Services.DeviceShare && Services.DeviceShare.transferPreviewUrl !== "") ? Services.DeviceShare.transferPreviewUrl : root.dropPreviewUrl
                 readonly property bool hasPreview: previewUrl !== ""
@@ -6288,7 +6511,12 @@ Item {
                 id: transferFeedback
                 anchors.fill: parent
                 spacing: 12
-                visible: root.showDropTransfer
+                property real show: root.showDropTransfer ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
+                scale: 0.97 + 0.03 * show
+                transformOrigin: Item.Center
 
                 readonly property string previewUrl: (Services.DeviceShare && Services.DeviceShare.transferPreviewUrl !== "") ? Services.DeviceShare.transferPreviewUrl : root.dropPreviewUrl
                 readonly property bool hasPreview: previewUrl !== ""
@@ -6528,6 +6756,7 @@ Item {
         implicitWidth: 32
         implicitHeight: 32
         radius: 16
+        antialiasing: true
         color: root.glassFill
         border.color: root.glassBorder
         border.width: 1
@@ -6776,7 +7005,10 @@ Item {
             Row {
                 anchors.centerIn: parent
                 spacing: 2.5
-                visible: rightSatDot.activity === "media"
+                property real show: rightSatDot.activity === "media" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
 
                 Repeater {
                     model: 3
@@ -6812,7 +7044,10 @@ Item {
                 anchors.centerIn: parent
                 width: 18
                 height: 18
-                visible: rightSatDot.activity === "notif"
+                property real show: rightSatDot.activity === "notif" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
 
                 Image {
                     id: rightNotifImg
@@ -6853,7 +7088,11 @@ Item {
                 anchors.centerIn: parent
                 width: 16
                 height: 16
-                visible: rightSatDot.activity === "camera"
+                property real pulse: 1.0
+                property real show: rightSatDot.activity === "camera" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show * pulse
 
                 Text {
                     anchors.centerIn: parent
@@ -6863,7 +7102,7 @@ Item {
                     color: Services.Theme.success
                 }
 
-                SequentialAnimation on opacity {
+                SequentialAnimation on pulse {
                     running: rightSatDot.activity === "camera" && rightSatDot.visible
                     loops: Animation.Infinite
                     NumberAnimation { from: 1.0; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
@@ -6878,9 +7117,13 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 12
                 color: root.recordingColor
-                visible: rightSatDot.activity === "recording"
+                property real pulse: 1.0
+                property real show: rightSatDot.activity === "recording" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show * pulse
 
-                SequentialAnimation on opacity {
+                SequentialAnimation on pulse {
                     running: rightSatDot.activity === "recording" && rightSatDot.visible
                     loops: Animation.Infinite
                     NumberAnimation { from: 1.0; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
@@ -6895,7 +7138,10 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 13
                 color: Services.Theme.alertYellow
-                visible: rightSatDot.activity === "capslock"
+                property real show: rightSatDot.activity === "capslock" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
             }
 
             // ── Content: System HUD ──
@@ -6905,7 +7151,10 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 13
                 color: (rightSatDot.item && rightSatDot.item.color) ? rightSatDot.item.color : root.sysHudColor
-                visible: rightSatDot.activity === "syshud"
+                property real show: rightSatDot.activity === "syshud" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
             }
 
             // ── Content: Transfer Progress ──
@@ -6915,7 +7164,10 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 13
                 color: Services.Theme.accent
-                visible: rightSatDot.activity === "transfer"
+                property real show: rightSatDot.activity === "transfer" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
 
                 SequentialAnimation on scale {
                     running: rightSatDot.activity === "transfer" && rightSatDot.visible
@@ -6956,6 +7208,7 @@ Item {
         implicitWidth: 32
         implicitHeight: 32
         radius: 16
+        antialiasing: true
         color: root.glassFill
         border.color: root.glassBorder
         border.width: 1
@@ -7204,7 +7457,10 @@ Item {
             Row {
                 anchors.centerIn: parent
                 spacing: 2.5
-                visible: leftSatDot.activity === "media"
+                property real show: leftSatDot.activity === "media" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
 
                 Repeater {
                     model: 3
@@ -7240,7 +7496,10 @@ Item {
                 anchors.centerIn: parent
                 width: 18
                 height: 18
-                visible: leftSatDot.activity === "notif"
+                property real show: leftSatDot.activity === "notif" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
 
                 Image {
                     id: leftNotifImg
@@ -7281,7 +7540,11 @@ Item {
                 anchors.centerIn: parent
                 width: 16
                 height: 16
-                visible: leftSatDot.activity === "camera"
+                property real pulse: 1.0
+                property real show: leftSatDot.activity === "camera" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show * pulse
 
                 Text {
                     anchors.centerIn: parent
@@ -7291,7 +7554,7 @@ Item {
                     color: Services.Theme.success
                 }
 
-                SequentialAnimation on opacity {
+                SequentialAnimation on pulse {
                     running: leftSatDot.activity === "camera" && leftSatDot.visible
                     loops: Animation.Infinite
                     NumberAnimation { from: 1.0; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
@@ -7306,9 +7569,13 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 12
                 color: root.recordingColor
-                visible: leftSatDot.activity === "recording"
+                property real pulse: 1.0
+                property real show: leftSatDot.activity === "recording" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show * pulse
 
-                SequentialAnimation on opacity {
+                SequentialAnimation on pulse {
                     running: leftSatDot.activity === "recording" && leftSatDot.visible
                     loops: Animation.Infinite
                     NumberAnimation { from: 1.0; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
@@ -7323,7 +7590,10 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 13
                 color: Services.Theme.alertYellow
-                visible: leftSatDot.activity === "capslock"
+                property real show: leftSatDot.activity === "capslock" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
             }
 
             // ── Content: System HUD ──
@@ -7333,7 +7603,10 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 13
                 color: (leftSatDot.item && leftSatDot.item.color) ? leftSatDot.item.color : root.sysHudColor
-                visible: leftSatDot.activity === "syshud"
+                property real show: leftSatDot.activity === "syshud" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
             }
 
             // ── Content: Transfer Progress ──
@@ -7343,7 +7616,10 @@ Item {
                 font.family: Services.Theme.fontSymbols
                 font.pixelSize: 13
                 color: Services.Theme.accent
-                visible: leftSatDot.activity === "transfer"
+                property real show: leftSatDot.activity === "transfer" ? 1.0 : 0.0
+                Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                visible: show > 0.01
+                opacity: show
 
                 SequentialAnimation on scale {
                     running: leftSatDot.activity === "transfer" && leftSatDot.visible

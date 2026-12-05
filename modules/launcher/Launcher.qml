@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../../services" as Services
+import "../common" as Common
 
 PanelWindow {
     id: launcherWindow
@@ -849,8 +850,8 @@ PanelWindow {
             ColorAnimation { duration: 200; easing.type: Easing.OutCubic }
         }
 
-        MouseArea { 
-            anchors.fill: parent 
+        MouseArea {
+            anchors.fill: parent
             onClicked: {
                 if (launcherWindow.isContextMenuOpen) {
                     launcherWindow.closeContextMenu()
@@ -1422,8 +1423,9 @@ PanelWindow {
                                 }
                             }
 
-                            Image {
+                            Common.IconImage {
                                 id: ico
+                                sourceSize: 64
                                 anchors.fill: parent
                                 source: {
                                     if (!appItem.result) return ""
@@ -1441,13 +1443,13 @@ PanelWindow {
                                     const rawIcon = typeof app.icon === "string" ? app.icon : (app.icon?.name || "")
                                     return Services.SystemTheme ? Services.SystemTheme.getIcon(rawIcon) : ""
                                 }
-                                fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                                cache: true
-                                sourceSize: Qt.size(64, 64)
-                                mipmap: true
-                                smooth: true
-                                visible: ico.status === Image.Ready && ico.source.toString().length > 0
+                                // fillMode: Image.PreserveAspectFit
+                                // asynchronous: true
+                                // cache: true
+                                // sourceSize: Qt.size(64, 64)
+                                // mipmap: true
+                                // smooth: true
+                                // visible: ico.status === Image.Ready && ico.source.toString().length > 0
                             }
 
                             Rectangle {
