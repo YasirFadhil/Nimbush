@@ -190,6 +190,16 @@ Singleton {
             }
             activeAppDebounce.restart()
         }
+        function onWindowAddressChanged() {
+            if (Services.ActiveApp && Services.ActiveApp.pid > 0) {
+                activeAppDebounce.restart()
+            }
+        }
+        function onWindowClassChanged() {
+            if (Services.ActiveApp && Services.ActiveApp.pid > 0) {
+                activeAppDebounce.restart()
+            }
+        }
         function onWindowTitleChanged() {
             if (!root.available) {
                 titleRefreshDebounce.restart()

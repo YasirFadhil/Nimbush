@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Wayland
 import "../../services" as Services
+import "../common" as Common
 
 PanelWindow {
     id: centerWin
@@ -504,9 +505,10 @@ PanelWindow {
                                             }
                                         }
 
-                                        Image {
+                                        Common.IconImage {
                                             id: hIcon
                                             anchors.fill: parent
+                                            sourceSize: 32
                                             source: {
                                                 const icon = groupCard.group.appIcon || ""
                                                 if (!icon) return ""
@@ -521,11 +523,6 @@ PanelWindow {
                                                 const qp = Quickshell.iconPath(icon, true)
                                                 return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                                             }
-                                            fillMode: Image.PreserveAspectFit
-                                            asynchronous: true
-                                            cache: false
-                                            sourceSize: Qt.size(32, 32)
-                                            visible: status === Image.Ready && source.toString().length > 0
                                         }
                                     }
 

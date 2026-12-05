@@ -131,7 +131,7 @@ Singleton {
         }
 
         saveConfig()
-        if (Services.Config && Services.Config.useMatugen) {
+        if (Services.Config && (Services.Config.useMatugen || Services.Config.iconColorSource === "matugen" || Services.Config.iconColorSource === "secondary")) {
             Services.Config.generateMatugen(currentWallpaper)
         }
     }

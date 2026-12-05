@@ -4,6 +4,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Wayland
 import "../../services" as Services
+import "../common" as Common
 
 PanelWindow {
     id: popupWin
@@ -323,9 +324,10 @@ PanelWindow {
                             }
                         }
 
-                        Image {
+                        Common.IconImage {
                             id: popIcon
                             anchors.fill: parent
+                            sourceSize: 32
                             source: {
                                 const icon = notifItem ? (notifItem.appIcon || "") : ""
                                 if (!icon) return ""
@@ -340,11 +342,6 @@ PanelWindow {
                                 const qp = Quickshell.iconPath(icon, true)
                                 return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                             }
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            cache: true
-                            sourceSize: Qt.size(32, 32)
-                            visible: status === Image.Ready && source.toString().length > 0
                         }
                     }
 

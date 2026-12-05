@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Nimbush Screenshot
-# Fullscreen / focused output / region / window picker / focused window
+# Fullscreen / focused output / output picker / all outputs / region /
+# window picker / focused window
 # Requires: grim, slurp, jq, wl-clipboard, swappy, libnotify
 #
 # Window mode uses Hyprland's live client geometry and slurp's predefined
@@ -35,14 +36,17 @@ usage() {
 Usage: screenshot.sh [mode]
 
 Modes:
-  full       Capture the entire desktop (all outputs).
+  full       Capture the focused output (or the whole desktop if there is
+             only one output).
   screen     Capture the currently focused output.
+  pick       Pick which output to capture by clicking it.
+  all        Capture the entire desktop (all outputs combined).
   region     Select an arbitrary screen region.
   window     Pick a visible window by clicking its highlighted rectangle.
   focused    Capture the currently focused window.
   help       Show this help.
 
-Window/region selection can be cancelled with Escape.
+Selection (region/window/pick) can be cancelled with Escape.
 EOF
 }
 
@@ -171,13 +175,34 @@ focused_output() {
         head -n 1
 }
 
+output_count() {
+    hyprctl -j monitors | jq 'length'
+}
+
+# -o makes slurp offer each output as a clickable rectangle; %o prints
+# the output name (e.g. eDP-1, HDMI-A-1).
+pick_output() {
+    local out
+    out="$(slurp -o -f '%o' 2>/dev/null)" || return 1
+    [[ -n "$out" ]] || return 1
+    printf '%s\n' "$out"
+}
+
 case "$MODE" in
     full)
         require grim
+        require hyprctl
+        require jq
         require wl-copy
         require swappy
         require notify-send
-        capture_and_open "" "" "Fullscreen Screenshot"
+        COUNT="$(output_count)" || die "Could not read Hyprland monitors"
+        if (( COUNT > 1 )); then
+            OUTPUT="$(focused_output)" || die "Could not determine the focused output"
+            capture_and_open "" "$OUTPUT" "Fullscreen Screenshot"
+        else
+            capture_and_open "" "" "Fullscreen Screenshot"
+        fi
         ;;
 
     screen)
@@ -189,6 +214,24 @@ case "$MODE" in
         require notify-send
         OUTPUT="$(focused_output)" || die "Could not determine the focused output"
         capture_and_open "" "$OUTPUT" "Screen Screenshot"
+        ;;
+
+    pick)
+        require grim
+        require slurp
+        require wl-copy
+        require swappy
+        require notify-send
+        OUTPUT="$(pick_output)" || exit 0
+        capture_and_open "" "$OUTPUT" "Monitor Screenshot"
+        ;;
+
+    all)
+        require grim
+        require wl-copy
+        require swappy
+        require notify-send
+        capture_and_open "" "" "All Outputs Screenshot"
         ;;
 
     region)

@@ -7,6 +7,7 @@ RowLayout {
     id: wsRoot
     spacing: isMinimal ? 4 : (isMacMenuBar ? 4 : 8)
 
+    property real maxMenuRightEdge: 9999
     readonly property string barStyle: Services.Config ? Services.Config.barStyle : "islands"
     readonly property string workspaceStyle: Services.Config ? Services.Config.workspaceStyle : "pills"
     readonly property bool showAll: Services.Config ? Services.Config.workspaceShowAll : true
@@ -107,16 +108,17 @@ RowLayout {
 
     // ── App class detection helpers ───────────────────────────────────────────
     readonly property string activeAppClass: (Services.ActiveApp && Services.ActiveApp.windowClass) ? Services.ActiveApp.windowClass.toLowerCase() : ""
-    readonly property bool isBrowserApp:    /(firefox|chrome|chromium|helium|brave|vivaldi|zen|librewolf|epiphany|midori|falkon|qutebrowser)/.test(activeAppClass)
-    readonly property bool isChromiumApp:   /(chrome|chromium|helium|brave|vivaldi|zen|librewolf)/.test(activeAppClass)
-    readonly property bool isFirefoxApp:    /(firefox|librewolf|zen)/.test(activeAppClass)
-    readonly property bool isTerminalApp:   /(kitty|foot|footclient|alacritty|wezterm|konsole|gnome-terminal|gnome-console|xterm|rio|ghostty|blackbox|terminator)/.test(activeAppClass)
-    readonly property bool isZedApp:        /^(dev\.zed\.zed|zed)$/.test(activeAppClass)
-    readonly property bool isVSCodeApp:     /(code|codium|cursor)/.test(activeAppClass)
+    readonly property bool isBrowserApp:    /(firefox|chrome|chromium|helium|brave|vivaldi|zen|librewolf|floorp|thorium|edge|opera|epiphany|midori|falkon|qutebrowser)/.test(activeAppClass)
+    readonly property bool isChromiumApp:   /(chrome|chromium|helium|brave|vivaldi|thorium|edge|opera)/.test(activeAppClass)
+    readonly property bool isFirefoxApp:    /(firefox|librewolf|zen|floorp)/.test(activeAppClass)
+    readonly property bool isTerminalApp:   /(kitty|foot|footclient|alacritty|wezterm|konsole|gnome-terminal|gnome-console|xterm|rio|ghostty|blackbox|terminator|tilix|tabby|hyper)/.test(activeAppClass)
+    readonly property bool isZedApp:        /(^|\.)zed(-|$)/.test(activeAppClass)
+    readonly property bool isVSCodeApp:     /(code|codium|cursor|windsurf)/.test(activeAppClass)
     readonly property bool isEditorApp:     isZedApp || isVSCodeApp || /(subl|kate|gedit|featherpad|obsidian|mousepad|xed)/.test(activeAppClass)
-    readonly property bool isFileManager:   /(nautilus|dolphin|thunar|nemo|pcmanfm)/.test(activeAppClass)
+    readonly property bool isFileManager:   /(nautilus|dolphin|thunar|nemo|pcmanfm|yazi)/.test(activeAppClass)
+    readonly property bool isChatApp:       /(discord|vesktop|legcord|telegram|slack|whatsapp|signal|element|teams)/.test(activeAppClass)
     readonly property bool isSpotifyApp:    /spotify/.test(activeAppClass)
-    readonly property bool isMediaApp:      isSpotifyApp || /(vlc|mpv|celluloid|clementine|rhythmbox|lollypop)/.test(activeAppClass)
+    readonly property bool isMediaApp:      !isSpotifyApp && /(vlc|mpv|celluloid|clementine|rhythmbox|lollypop|amberol|elisa|haruna)/.test(activeAppClass)
 
     // ── Context-Aware Smart Fallback Menu ─────────────────────────────────────
     readonly property bool isDesktopMode: !(Services.ActiveApp && Services.ActiveApp.hasWindow)
@@ -246,6 +248,22 @@ RowLayout {
                 { label: "Close Window",        shortcut: "Super+Q",        actionType: "closeWindow" },
                 { label: "Quit Spotify",        shortcut: "Super+Shift+Q",  actionType: "quitApp" }
             ]
+        } else if (isChatApp) {
+            fileItems = [
+                { label: "Quick Switcher...",   shortcut: "Ctrl+K",         keyCombo: { key: "k",     mods: ["ctrl"] } },
+                { label: "Settings...",         shortcut: "Ctrl+,",         keyCombo: { key: "comma", mods: ["ctrl"] } },
+                { separator: true },
+                { label: "Close Window",        shortcut: "Super+Q",        actionType: "closeWindow" },
+                { label: "Quit " + appName,     shortcut: "Super+Shift+Q",  actionType: "quitApp" }
+            ]
+        } else if (isMediaApp) {
+            fileItems = [
+                { label: "Open File...",        shortcut: "Ctrl+O",         keyCombo: { key: "o",   mods: ["ctrl"] } },
+                { label: "Open Location...",    shortcut: "Ctrl+L",         keyCombo: { key: "l",   mods: ["ctrl"] } },
+                { separator: true },
+                { label: "Close Window",        shortcut: "Super+Q",        actionType: "closeWindow" },
+                { label: "Quit " + appName,     shortcut: "Super+Shift+Q",  actionType: "quitApp" }
+            ]
         } else {
             fileItems = [
                 { label: "New Window",          shortcut: "Ctrl+Shift+N",   actionType: "newWindow" },
@@ -359,6 +377,26 @@ RowLayout {
                 { label: "Zoom Out",            shortcut: "Ctrl+-",         keyCombo: { key: "minus",   mods: ["ctrl"] } },
                 { label: "Reset Zoom",          shortcut: "Ctrl+0",         keyCombo: { key: "0",       mods: ["ctrl"] } }
             ])
+        } else if (isFileManager) {
+            viewItems = viewItems.concat([
+                { separator: true },
+                { label: "Show Hidden Files",   shortcut: "Ctrl+H",         keyCombo: { key: "h",       mods: ["ctrl"] } },
+                { label: "Refresh",             shortcut: "F5",             keyCombo: { key: "F5",      mods: [] } },
+                { separator: true },
+                { label: "Zoom In",             shortcut: "Ctrl+=",         keyCombo: { key: "equal",   mods: ["ctrl"] } },
+                { label: "Zoom Out",            shortcut: "Ctrl+-",         keyCombo: { key: "minus",   mods: ["ctrl"] } },
+                { label: "Reset Zoom",          shortcut: "Ctrl+0",         keyCombo: { key: "0",       mods: ["ctrl"] } }
+            ])
+        } else if (isChatApp) {
+            viewItems = viewItems.concat([
+                { separator: true },
+                { label: "Search",              shortcut: "Ctrl+F",         keyCombo: { key: "f",       mods: ["ctrl"] } },
+                { label: "Toggle Mute",         shortcut: "Ctrl+Shift+M",   keyCombo: { key: "m",       mods: ["ctrl", "shift"] } },
+                { label: "Toggle Deafen",       shortcut: "Ctrl+Shift+D",   keyCombo: { key: "d",       mods: ["ctrl", "shift"] } },
+                { separator: true },
+                { label: "Zoom In",             shortcut: "Ctrl+=",         keyCombo: { key: "equal",   mods: ["ctrl"] } },
+                { label: "Zoom Out",            shortcut: "Ctrl+-",         keyCombo: { key: "minus",   mods: ["ctrl"] } }
+            ])
         }
 
         // ── SELECTION / PLAYBACK / GO / TERMINAL (app-specific) ────────────
@@ -425,6 +463,26 @@ RowLayout {
                 { label: "Your Library",        shortcut: "Alt+Shift+L",        keyCombo: { key: "l",       mods: ["alt", "shift"] } },
                 { label: "Liked Songs",         shortcut: "Alt+Shift+S",        keyCombo: { key: "s",       mods: ["alt", "shift"] } }
             ]
+        } else if (isFileManager) {
+            goItems = [
+                { label: "Back",                shortcut: "Alt+Left",           keyCombo: { key: "Left",    mods: ["alt"] } },
+                { label: "Forward",             shortcut: "Alt+Right",          keyCombo: { key: "Right",   mods: ["alt"] } },
+                { label: "Parent Folder",       shortcut: "Alt+Up",             keyCombo: { key: "Up",      mods: ["alt"] } },
+                { separator: true },
+                { label: "Home",                shortcut: "Alt+Home",           keyCombo: { key: "Home",    mods: ["alt"] } },
+                { label: "Enter Location...",   shortcut: "Ctrl+L",             keyCombo: { key: "l",       mods: ["ctrl"] } }
+            ]
+        } else if (isMediaApp) {
+            playbackItems = [
+                { label: "Play / Pause",        shortcut: "Space",              keyCombo: { key: "space",   mods: [] } },
+                { label: "Next",                shortcut: "N",                  keyCombo: { key: "n",       mods: [] } },
+                { label: "Previous",            shortcut: "P",                  keyCombo: { key: "p",       mods: [] } },
+                { separator: true },
+                { label: "Seek Forward",        shortcut: "Right",              keyCombo: { key: "Right",   mods: [] } },
+                { label: "Seek Backward",       shortcut: "Left",               keyCombo: { key: "Left",    mods: [] } },
+                { separator: true },
+                { label: "Mute",                shortcut: "M",                  keyCombo: { key: "m",       mods: [] } }
+            ]
         }
 
         // ── WINDOW MENU ───────────────────────────────────────────────────
@@ -455,6 +513,39 @@ RowLayout {
     }
 
     readonly property var activeMenuModel: hasNativeMenu ? nativeMenuModel : standardFallbackMenu
+
+    readonly property var displayMenuModel: {
+        var list = activeMenuModel || []
+        if (!isMacMenuBar || list.length === 0 || maxMenuRightEdge >= 9000) return list
+
+        var used = wsPill.implicitWidth + wsRoot.spacing + appNamePill.implicitWidth + wsRoot.spacing
+        var budget = maxMenuRightEdge
+        var fit = []
+        var overflow = []
+
+        for (var i = 0; i < list.length; i++) {
+            var item = list[i]
+            if (!item || item.separator || !item.label) continue
+            var estW = Math.ceil(item.label.length * 7.5) + 16 + wsRoot.spacing
+            var reserveMore = (i < list.length - 1) ? 34 : 0
+            if (overflow.length === 0 && (used + estW + reserveMore <= budget || fit.length === 0)) {
+                fit.push(item)
+                used += estW
+            } else {
+                overflow.push(item)
+            }
+        }
+
+        if (overflow.length > 0) {
+            fit.push({
+                label: "•••",
+                role: "menu",
+                enabled: true,
+                children: overflow
+            })
+        }
+        return fit
+    }
 
     // ── Open / Close Menu Helper ─────────────────────────────────────────────
     function openMenu(menuData, isFb, anchorItem) {
@@ -729,13 +820,9 @@ RowLayout {
 
         RowLayout {
             id: globalMenuRow
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            x: wsRoot.showGlobalMenu ? 0 : -8
             spacing: wsRoot.spacing
-
-            Behavior on x {
-                NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
-            }
 
             // 2a. Active App Name Pill (macOS style: bold, click for window controls / fallback menu)
             Rectangle {
@@ -760,7 +847,6 @@ RowLayout {
                     font.pixelSize: Services.Theme.fontSizeMd
                     font.weight: Font.Bold
                     color: appNamePill.isCurrentOpen ? Services.Theme.accent : wsRoot.barTextPrimary
-                    elide: Text.ElideRight
                 }
 
                 MouseArea {
@@ -781,7 +867,7 @@ RowLayout {
             // 2b. Real AT-SPI or Standard macOS Menu Bar Items
             Repeater {
                 id: menuItemRepeater
-                model: globalMenuContainer.visible ? wsRoot.activeMenuModel : []
+                model: globalMenuContainer.visible ? wsRoot.displayMenuModel : []
 
                 Rectangle {
                     id: menuPill
@@ -797,7 +883,7 @@ RowLayout {
                         NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
                     }
 
-                    readonly property bool isCurrentOpen: Boolean(appMenuPopup && appMenuPopup.isOpen && !appMenuPopup.isFallback && appMenuPopup.activeMenuData === modelData)
+                    readonly property bool isCurrentOpen: Boolean(appMenuPopup && appMenuPopup.isOpen && !appMenuPopup.isFallback && appMenuPopup.activeMenuData && appMenuPopup.activeMenuData.label === modelData.label)
                     color: (isCurrentOpen || menuPillMouse.containsMouse) ? wsRoot.getPillBg(true) : "transparent"
                     Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -819,7 +905,7 @@ RowLayout {
 
                         onEntered: {
                             // macOS scrub: if any menu is already open, hovering another menu switches instantly!
-                            if (appMenuPopup && appMenuPopup.isOpen && !appMenuPopup.isFallback && appMenuPopup.activeMenuData !== menuPill.modelData) {
+                            if (appMenuPopup && appMenuPopup.isOpen && !appMenuPopup.isFallback && (!appMenuPopup.activeMenuData || appMenuPopup.activeMenuData.label !== menuPill.modelData.label)) {
                                 wsRoot.openMenu(menuPill.modelData, false, menuPill)
                             }
                         }

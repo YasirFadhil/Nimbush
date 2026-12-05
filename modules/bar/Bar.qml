@@ -232,6 +232,7 @@ Variants {
                     id: workspaceIndicator
                     Layout.alignment: Qt.AlignVCenter
                     visible: Services.Config ? Services.Config.showWorkspaces : true
+                    maxMenuRightEdge: Math.max(200, (root.width - (root.showDynamicIsland ? dynamicIsland.reservedWidth : (centerClockContainer.visible ? centerClockContainer.width : 0))) / 2 - (root.isFloating ? 18 : (root.isUnified ? 16 : 12)) - 14)
 
                     readonly property real wsCenterX: workspaceIndicator.x + ((workspaceIndicator.implicitWidth > 0 ? workspaceIndicator.implicitWidth : workspaceIndicator.width) / 2)
                     readonly property real targetDx: (root.width / 2) - wsCenterX

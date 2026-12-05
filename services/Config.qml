@@ -16,6 +16,9 @@ Singleton {
     property bool useMatugen: false
     property bool iconTintEnabled: false
     property real iconTintIntensity: 0.85
+    property string iconColorMode: "duotone"      // "duotone" | "vivid" | "monochrome" | "tinted"
+    property string iconColorSource: "accent"     // "accent" | "matugen" | "secondary" | "custom"
+    property string iconCustomColor: "#89b4fa"    // Hex string when iconColorSource === "custom"
     property string fontFamily: "Liga SFMono Nerd Font, monospace"
     property string fontMono: "Liga SFMono Nerd Font, monospace"
     property string fontDisplay: "SF Pro Display, Inter, Sans-Serif"
@@ -282,6 +285,31 @@ Singleton {
                 0,
                 Math.min(1, Number(data.iconTintIntensity))
             )
+        if (data.iconColorMode !== undefined) {
+            if (data.iconColorMode === "apple" || data.iconColorMode === "badge") iconColorMode = "duotone"
+            else if (["duotone", "vivid", "monochrome", "tinted"].indexOf(data.iconColorMode) !== -1)
+                iconColorMode = data.iconColorMode
+        }
+        if (data.iconColorSource !== undefined && ["accent", "matugen", "secondary", "custom"].indexOf(data.iconColorSource) !== -1)
+            iconColorSource = data.iconColorSource
+        if (data.iconCustomColor !== undefined && typeof data.iconCustomColor === "string" && data.iconCustomColor.startsWith("#"))
+            iconCustomColor = data.iconCustomColor
+        if (data.matugenDarkPrimary !== undefined && typeof data.matugenDarkPrimary === "string" && data.matugenDarkPrimary.startsWith("#"))
+            matugenDarkPrimary = data.matugenDarkPrimary
+        if (data.matugenLightPrimary !== undefined && typeof data.matugenLightPrimary === "string" && data.matugenLightPrimary.startsWith("#"))
+            matugenLightPrimary = data.matugenLightPrimary
+        if (data.matugenDarkSecondary !== undefined && typeof data.matugenDarkSecondary === "string" && data.matugenDarkSecondary.startsWith("#"))
+            matugenDarkSecondary = data.matugenDarkSecondary
+        if (data.matugenLightSecondary !== undefined && typeof data.matugenLightSecondary === "string" && data.matugenLightSecondary.startsWith("#"))
+            matugenLightSecondary = data.matugenLightSecondary
+        if (data.matugenDarkSurface !== undefined && typeof data.matugenDarkSurface === "string" && data.matugenDarkSurface.startsWith("#"))
+            matugenDarkSurface = data.matugenDarkSurface
+        if (data.matugenLightSurface !== undefined && typeof data.matugenLightSurface === "string" && data.matugenLightSurface.startsWith("#"))
+            matugenLightSurface = data.matugenLightSurface
+        if (data.matugenDarkOnPrimary !== undefined && typeof data.matugenDarkOnPrimary === "string" && data.matugenDarkOnPrimary.startsWith("#"))
+            matugenDarkOnPrimary = data.matugenDarkOnPrimary
+        if (data.matugenLightOnPrimary !== undefined && typeof data.matugenLightOnPrimary === "string" && data.matugenLightOnPrimary.startsWith("#"))
+            matugenLightOnPrimary = data.matugenLightOnPrimary
         if (data.accentName !== undefined) accentName = data.accentName
         if (data.accentColor !== undefined) {
             if (typeof data.accentColor === "string" && data.accentColor.startsWith("#")) {
@@ -429,6 +457,13 @@ Singleton {
         if (data.lastSettingsTab !== undefined) lastSettingsTab = Number(data.lastSettingsTab)
         if (data.lastSettingsCompSubTab !== undefined) lastSettingsCompSubTab = Number(data.lastSettingsCompSubTab)
         root.configChanged()
+        if (data.matugenDarkPrimary === undefined && (useMatugen || iconColorSource === "matugen" || iconColorSource === "secondary")) {
+            Qt.callLater(function() {
+                if (Services.Wallpaper && Services.Wallpaper.currentWallpaper) {
+                    root.generateMatugen(Services.Wallpaper.currentWallpaper)
+                }
+            })
+        }
     }
 
     Timer {
@@ -450,6 +485,17 @@ Singleton {
             useMatugen: useMatugen,
             iconTintEnabled: iconTintEnabled,
             iconTintIntensity: iconTintIntensity,
+            iconColorMode: iconColorMode,
+            iconColorSource: iconColorSource,
+            iconCustomColor: iconCustomColor,
+            matugenDarkPrimary: matugenDarkPrimary,
+            matugenLightPrimary: matugenLightPrimary,
+            matugenDarkSecondary: matugenDarkSecondary,
+            matugenLightSecondary: matugenLightSecondary,
+            matugenDarkSurface: matugenDarkSurface,
+            matugenLightSurface: matugenLightSurface,
+            matugenDarkOnPrimary: matugenDarkOnPrimary,
+            matugenLightOnPrimary: matugenLightOnPrimary,
             cornerRadius: cornerRadius,
             uiScale: uiScale,
             fontFamily: fontFamily,
@@ -604,6 +650,9 @@ Singleton {
 
         iconTintEnabled = false
         iconTintIntensity = 0.85
+        iconColorMode = "duotone"
+        iconColorSource = "accent"
+        iconCustomColor = "#89b4fa"
 
         barPosition = "top"
         barStyle = "islands"
@@ -1166,8 +1215,8 @@ Singleton {
                         if (root.useMatugen || root.accentName === "Matugen (Wallpaper)") {
                             root.accentName = "Matugen (Wallpaper)"
                             root.accentColor = (root.themeMode === "light") ? root.matugenLightPrimary : root.matugenDarkPrimary
-                            root.saveConfig()
                         }
+                        root.saveConfig()
                         root.matugenUpdated()
                     }
                 } catch (e) {

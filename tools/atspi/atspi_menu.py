@@ -585,7 +585,7 @@ def get_atspi_toolbar_and_hamburger_menu(app_node, title=""):
                 })
                 return
 
-        elif (is_tb or depth <= 22) and role in ("push button", "toggle button", "check box", "radio button") and n_act > 0 and name:
+        elif is_tb and role in ("push button", "toggle button", "check box", "radio button") and n_act > 0 and name:
             # Skip generic window titlebar controls
             if name_low not in ("minimize", "maximize", "restore", "close", "unmaximize") and name_low not in seen_labels:
                 seen_labels.add(name_low)
@@ -614,7 +614,7 @@ def get_atspi_toolbar_and_hamburger_menu(app_node, title=""):
     result = []
     for mb in menu_buttons:
         result.append(mb)
-    if toolbar_buttons:
+    if len(toolbar_buttons) >= 2:
         result.append({
             "label": "Toolbar",
             "role": "menu",
@@ -916,6 +916,103 @@ def get_gtk_actions_menu(bus_name, paths_map):
     return menu
 
 
+def get_gtk_menus_gmenu(bus_name, menu_path, paths_map):
+    """Extract hierarchical GMenuModel from org.gtk.Menus and wire actions to org.gtk.Actions."""
+    res = dbus_call_sync(
+        bus_name, menu_path, "org.gtk.Menus", "Start",
+        GLib.Variant("(au)", ([0, 1, 2, 3, 4, 5],)),
+        GLib.VariantType("(a(uuaa{sv}))"), 450
+    )
+    if not res:
+        return []
+
+    groups_raw = res.unpack()[0]
+    if not groups_raw:
+        return []
+
+    # Map (subscription_id, section_id) -> list of item dicts
+    sections = {}
+    for sub_id, sec_id, items in groups_raw:
+        sections[(sub_id, sec_id)] = items
+
+    # Collect org.gtk.Actions state/enabled info + object path mapping
+    action_paths = {}
+    action_info = {}
+    for p, ifaces in paths_map.items():
+        if "org.gtk.Actions" in ifaces:
+            dres = dbus_call_sync(bus_name, p, "org.gtk.Actions", "DescribeAll", None, GLib.VariantType("(a{s(bgav)})"), 300)
+            if dres:
+                prefix = "win." if "/window/" in p else "app."
+                for aname, info in dres.unpack()[0].items():
+                    action_paths[prefix + aname] = (p, aname, info)
+                    action_paths[aname] = (p, aname, info)
+                    action_info[prefix + aname] = info
+                    action_info[aname] = info
+
+    def build_section(sub_id, sec_id, depth=0):
+        if depth > 5:
+            return []
+        raw_items = sections.get((sub_id, sec_id), [])
+        out = []
+        for it in raw_items:
+            if ":section" in it:
+                s_sub, s_sec = it[":section"]
+                sec_items = build_section(s_sub, s_sec, depth + 1)
+                if out and sec_items:
+                    out.append({"label": "", "role": "separator", "path": [], "enabled": True, "checked": False, "separator": True, "shortcut": "", "children": []})
+                out.extend(sec_items)
+                continue
+
+            label = clean_label(it.get("label", ""))
+            children = []
+            if ":submenu" in it:
+                m_sub, m_sec = it[":submenu"]
+                children = build_section(m_sub, m_sec, depth + 1)
+
+            if not label and not children:
+                continue
+
+            act_full = str(it.get("action", "") or "")
+            act_obj = None
+            enabled = True
+            checked = False
+            if act_full and act_full in action_paths:
+                ap, aname, info = action_paths[act_full]
+                enabled = bool(info[0])
+                if info[2] and isinstance(info[2][0], bool):
+                    checked = bool(info[2][0])
+                act_obj = {
+                    "backend": "gtk_action",
+                    "bus": bus_name,
+                    "path": ap,
+                    "name": aname,
+                    "param_type": info[1],
+                }
+
+            shortcut = normalize_shortcut(it.get("accel", ""))
+            entry = {
+                "label": label,
+                "role": "menu" if children else "menu item",
+                "path": [act_full] if act_full else [],
+                "enabled": enabled,
+                "checked": checked,
+                "separator": False,
+                "shortcut": shortcut,
+                "children": children,
+            }
+            if act_obj:
+                entry["action"] = act_obj
+            out.append(entry)
+        return out
+
+    top = build_section(0, 0, 0)
+    # Only return if we have structured submenus
+    if top and any(x.get("children") for x in top):
+        dbus_call_sync(bus_name, menu_path, "org.gtk.Menus", "End", GLib.Variant("(au)", ([0, 1, 2, 3, 4, 5],)), None, 150)
+        return top
+    return []
+
+
 def get_dbus_app_menu(pid, app_class=""):
     bus_names = find_dbus_names_for_pid(pid, app_class)
     if not bus_names:
@@ -923,20 +1020,35 @@ def get_dbus_app_menu(pid, app_class=""):
 
     for bname in bus_names:
         paths_map = introspect_dbus_paths(bname, "/", max_depth=5)
+
+        # 1. com.canonical.dbusmenu (ignore system tray NotificationItem / StatusNotifierItem menus)
+        if paths_map:
+            for p, ifaces in paths_map.items():
+                p_low = p.lower()
+                if "notificationitem" in p_low or "statusnotifieritem" in p_low:
+                    continue
+                if "com.canonical.dbusmenu" in ifaces:
+                    items = get_dbusmenu_items(bname, p)
+                    if items and any(it.get("children") for it in items):
+                        return items, "dbusmenu"
+
+        # 1b. Direct probe for common dbusmenu paths (when root Introspect omits dynamic nodes)
+        for probe_path in ("/MenuBar", "/com/canonical/menu"):
+            items = get_dbusmenu_items(bname, probe_path)
+            if items and any(it.get("children") for it in items):
+                return items, "dbusmenu"
+
         if not paths_map:
             continue
 
-        # 1. com.canonical.dbusmenu (ignore system tray NotificationItem / StatusNotifierItem menus)
+        # 2. org.gtk.Menus (exact GMenuModel hierarchy)
         for p, ifaces in paths_map.items():
-            p_low = p.lower()
-            if "notificationitem" in p_low or "statusnotifieritem" in p_low:
-                continue
-            if "com.canonical.dbusmenu" in ifaces:
-                items = get_dbusmenu_items(bname, p)
-                if items and any(it.get("children") for it in items):
-                    return items, "dbusmenu"
+            if "org.gtk.Menus" in ifaces:
+                items = get_gtk_menus_gmenu(bname, p, paths_map)
+                if items:
+                    return items, "gtk_menus"
 
-        # 2. org.gtk.Actions (GTK3/GTK4/libadwaita)
+        # 3. org.gtk.Actions fallback (GTK4/libadwaita popover apps)
         if any("org.gtk.Actions" in ifaces for ifaces in paths_map.values()):
             items = get_gtk_actions_menu(bname, paths_map)
             if items:

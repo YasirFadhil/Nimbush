@@ -240,12 +240,16 @@ PanelWindow {
             border.color: root.menuBorder
             border.width: 1
 
-            // Smooth macOS entry animation
+            // Smooth panel entry/exit animation (matching bar panels)
             scale: root.isOpen ? 1.0 : 0.96
             opacity: root.isOpen ? 1.0 : 0.0
             transformOrigin: root.isBottom ? Item.Bottom : Item.Top
-            Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-            Behavior on opacity { NumberAnimation { duration: 120 } }
+            transform: Translate {
+                y: root.isOpen ? 0 : (root.isBottom ? 16 : -16)
+                Behavior on y { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+            }
+            Behavior on scale { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
             // Prevent backdrop click inside card
             MouseArea {
@@ -360,9 +364,10 @@ PanelWindow {
                                 }
                             }
 
-                            Image {
+                            Common.IconImage {
                                 id: menuAppImg
                                 anchors.fill: parent
+                                sourceSize: 64
                                 source: {
                                     var raw = root.getAppIcon()
                                     if (!raw) return ""
@@ -373,11 +378,6 @@ PanelWindow {
                                     var qp = Quickshell.iconPath(s, true)
                                     return (qp && qp.startsWith("/")) ? ("file://" + qp) : (qp || "")
                                 }
-                                fillMode: Image.PreserveAspectFit
-                                visible: status === Image.Ready && source.toString().length > 0
-                                sourceSize: Qt.size(64, 64)
-                                mipmap: true
-                                smooth: true
                             }
                         }
 

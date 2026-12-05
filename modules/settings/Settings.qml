@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../../services" as Services
+import "../common" as Common
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Settings  ·  compact / minimalist rewrite
@@ -2224,8 +2225,8 @@ FloatingWindow {
                 title: "Application icons"
 
                 OptSwitch {
-                    label: "Matugen icon tint"
-                    hint: "Apply wallpaper colors to application icons"
+                    label: "App icon coloring"
+                    hint: "Style application icons using theme or wallpaper colors"
 
                     checked: Services.Config
                         ? Services.Config.iconTintEnabled
@@ -2239,9 +2240,136 @@ FloatingWindow {
                     }
                 }
 
+                Block {
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: "Live preview"
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                color: ui.fg
+                            }
+                            Text {
+                                text: Services.Config && Services.Config.iconTintEnabled
+                                    ? ("Mode: " + Services.Config.iconColorMode + " · Source: " + Services.Config.iconColorSource)
+                                    : "Original full-color icons"
+                                font.pixelSize: 10
+                                color: ui.dim
+                            }
+                        }
+
+                        Row {
+                            spacing: 8
+                            Repeater {
+                                model: {
+                                    const out = []
+                                    const pinned = (Services.Config && Services.Config.dockPinnedApps) ? Services.Config.dockPinnedApps : []
+                                    if (Services.DockService) {
+                                        for (let i = 0; i < pinned.length && out.length < 5; i++) {
+                                            const app = Services.DockService.findAppByDesktopId(pinned[i])
+                                            const src = rootWindow.appIconSource(app)
+                                            if (src && src.length > 0) out.push(src)
+                                        }
+                                    }
+                                    if (out.length === 0) {
+                                        const fallbacks = ["kitty", "firefox", "org.gnome.Nautilus", "spotify", "preferences-system"]
+                                        for (let j = 0; j < fallbacks.length; j++) {
+                                            const s = rootWindow.appIconSource({ icon: fallbacks[j] })
+                                            if (s && s.length > 0) out.push(s)
+                                        }
+                                    }
+                                    return out
+                                }
+                                delegate: Common.IconImage {
+                                    required property string modelData
+                                    width: 28
+                                    height: 28
+                                    sourceSize: 64
+                                    source: modelData
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OptSeg {
+                    label: "Style"
+                    hint: "How theme colors are applied to icons"
+                    options: [
+                        { id: "duotone",    label: "Duotone" },
+                        { id: "vivid",      label: "Vivid" },
+                        { id: "monochrome", label: "Mono" },
+                        { id: "tinted",     label: "Tinted" }
+                    ]
+                    current: Services.Config ? ((Services.Config.iconColorMode === "apple" || Services.Config.iconColorMode === "badge") ? "duotone" : Services.Config.iconColorMode) : "duotone"
+                    onPicked: (id) => {
+                        if (!Services.Config) return
+                        Services.Config.iconColorMode = id
+                        Services.Config.saveConfig()
+                    }
+                }
+
+                OptSeg {
+                    label: "Color source"
+                    hint: "Palette used to colorize application icons"
+                    options: [
+                        { id: "accent",    label: "Accent" },
+                        { id: "matugen",   label: "Matugen" },
+                        { id: "secondary", label: "Secondary" },
+                        { id: "custom",    label: "Custom" }
+                    ]
+                    current: Services.Config ? Services.Config.iconColorSource : "accent"
+                    onPicked: (id) => {
+                        if (!Services.Config) return
+                        Services.Config.iconColorSource = id
+                        if ((id === "matugen" || id === "secondary") && Services.Wallpaper && Services.Wallpaper.currentWallpaper) {
+                            Services.Config.generateMatugen(Services.Wallpaper.currentWallpaper)
+                        }
+                        Services.Config.saveConfig()
+                    }
+                }
+
+                Block {
+                    visible: Services.Config && Services.Config.iconColorSource === "custom"
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: ["#89b4fa", "#cba6f7", "#f38ba8", "#fab387", "#a6e3a1", "#94e2d5", "#f9e2af", "#d4d4d4"]
+                            delegate: Rectangle {
+                                id: icSw
+                                required property string modelData
+                                readonly property bool isCur: Services.Config && Services.Config.iconCustomColor.toLowerCase() === icSw.modelData.toLowerCase()
+                                width: 22; height: 22; radius: 11
+                                color: icSw.modelData
+                                border.width: icSw.isCur ? 2 : 0
+                                border.color: ui.fg
+                                scale: icSwMa.containsMouse ? 1.12 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 90 } }
+                                MouseArea {
+                                    id: icSwMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (!Services.Config) return
+                                        Services.Config.iconCustomColor = icSw.modelData
+                                        Services.Config.saveConfig()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OptSlide {
-                    label: "Tint intensity"
-                    hint: "Adjust how strongly the wallpaper color is applied"
+                    label: "Intensity"
+                    hint: "Adjust how strongly the color style is applied"
 
                     from: 0
                     to: 1
@@ -2799,14 +2927,11 @@ FloatingWindow {
                             hint: String(pin.modelData)
                             RowLayout {
                                 spacing: 8
-                                Image {
+                                Common.IconImage {
                                     Layout.preferredWidth: 20
                                     Layout.preferredHeight: 20
                                     source: rootWindow.appIconSource(pin.appObj)
-                                    fillMode: Image.PreserveAspectFit
-                                    sourceSize.width: 40
-                                    sourceSize.height: 40
-                                    asynchronous: true
+                                    sourceSize: 40
                                 }
                                 Btn {
                                     glyph: "✕"
