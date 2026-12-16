@@ -20,7 +20,7 @@ PanelWindow {
     visible: Services.OverlayManager.controlCenterVisible
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "quickshell:controlcenter"
-    WlrLayershell.keyboardFocus: Services.OverlayManager.isLocked ? WlrKeyboardFocus.Exclusive : ((root.wifiPasswordTarget !== "" || Services.OverlayManager.phonePanelVisible) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
+    WlrLayershell.keyboardFocus: Services.OverlayManager.isLocked ? WlrKeyboardFocus.Exclusive : ((root.wifiPasswordTarget !== "" || root.hotspotPanelOpen || Services.OverlayManager.phonePanelVisible) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
 
     mask: Region {
         Region {
@@ -34,6 +34,15 @@ PanelWindow {
     property string wifiPasswordTarget: ""
     property string wifiPasswordInput: ""
     property bool audioSinkSelectorOpen: false
+    property bool hotspotPanelOpen: false
+
+    Connections {
+        target: Services.Wifi
+        function onPasswordRequired(ssid) {
+            root.wifiPasswordTarget = ssid
+            root.wifiPasswordInput = ""
+        }
+    }
 
     // ── Auto-detect LAN / Ethernet (via shared NetworkState service) ──
     readonly property bool ethConnected: Services.NetworkState ? Services.NetworkState.connected : false
@@ -322,6 +331,7 @@ PanelWindow {
         Services.OverlayManager.btPanelVisible = false
         Services.OverlayManager.audioPanelVisible = false
         Services.OverlayManager.phonePanelVisible = false
+        root.hotspotPanelOpen = false
     }
     function hide() { close() }
     function show() { open() }
@@ -875,6 +885,8 @@ PanelWindow {
                                         }
                                     }
 
+                                    Local.WifiAdapterList {}
+
                                     Text {
                                         visible: !Services.Wifi.enabled
                                         text: "Wi-Fi is turned off"
@@ -884,7 +896,15 @@ PanelWindow {
                                     }
 
                                     Text {
-                                        visible: Services.Wifi.enabled && Services.Wifi.networks.length === 0 && !Services.Wifi.scanning
+                                        visible: Services.Wifi.enabled && !Services.Wifi.selectedAdapterManaged
+                                        text: "Selected adapter is disabled"
+                                        font.pixelSize: 11
+                                        color: Services.Theme.textDisabled
+                                        Layout.alignment: Qt.AlignHCenter
+                                    }
+
+                                    Text {
+                                        visible: Services.Wifi.enabled && Services.Wifi.selectedAdapterManaged && Services.Wifi.networks.length === 0 && !Services.Wifi.scanning
                                         text: "No networks found"
                                         font.pixelSize: 11
                                         color: Services.Theme.textSecondary
@@ -902,7 +922,7 @@ PanelWindow {
                                     }
 
                                     Repeater {
-                                        model: Services.Wifi.enabled ? Services.Wifi.networks : []
+                                        model: (Services.Wifi.enabled && Services.Wifi.selectedAdapterManaged) ? Services.Wifi.networks : []
                                         delegate: Rectangle {
                                             id: netRow
                                             required property var modelData
@@ -1848,19 +1868,20 @@ PanelWindow {
                                 }
                             }
 
-                            // 4. Audio Mute Tile
+                            // 4. Wi-Fi Hotspot Tile (Left click: toggle, Right click or gear: settings)
                             Rectangle {
-                                id: muteTile
+                                id: hotspotTile
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 radius: Services.Theme.radiusLg
-                                readonly property bool isActive: Services.Audio.muted
+                                readonly property bool isActive: Services.Wifi.hotspotActive
                                 color: isActive
                                     ? Qt.alpha(Services.Theme.accent, 0.26)
-                                    : (muteMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
-                                border.color: isActive ? Services.Theme.accent : (muteMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)) : "transparent")
+                                    : (hotspotMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
+                                border.color: isActive ? Services.Theme.accent : (hotspotMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)) : "transparent")
                                 border.width: 1
-                                scale: muteMouse.pressed ? 0.93 : 1.0
+                                scale: hotspotMouse.pressed ? 0.93 : 1.0
+                                opacity: Services.Wifi.hotspotBusy ? 0.7 : 1.0
                                 clip: true
 
                                 Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
@@ -1869,7 +1890,7 @@ PanelWindow {
 
                                 // Active Pulse Wave
                                 Rectangle {
-                                    id: mutePulse
+                                    id: hotspotPulse
                                     anchors.centerIn: parent
                                     width: 44; height: 44; radius: 22
                                     color: Services.Theme.accent
@@ -1878,54 +1899,104 @@ PanelWindow {
                                 }
 
                                 ParallelAnimation {
-                                    id: muteAnim
-                                    NumberAnimation { target: mutePulse; property: "scale"; from: 0.4; to: 2.2; duration: 280; easing.type: Easing.OutCubic }
-                                    NumberAnimation { target: mutePulse; property: "opacity"; from: 0.5; to: 0.0; duration: 280 }
+                                    id: hotspotAnim
+                                    NumberAnimation { target: hotspotPulse; property: "scale"; from: 0.4; to: 2.2; duration: 280; easing.type: Easing.OutCubic }
+                                    NumberAnimation { target: hotspotPulse; property: "opacity"; from: 0.5; to: 0.0; duration: 280 }
                                 }
 
                                 SequentialAnimation {
-                                    id: mutePopAnim
-                                    NumberAnimation { target: muteIcon; property: "scale"; from: 1.0; to: 1.3; duration: 120; easing.type: Easing.OutBack }
-                                    NumberAnimation { target: muteIcon; property: "scale"; from: 1.3; to: 1.15; duration: 140; easing.type: Easing.OutQuad }
+                                    id: hotspotPopAnim
+                                    NumberAnimation { target: hotspotIcon; property: "scale"; from: 1.0; to: 1.3; duration: 120; easing.type: Easing.OutBack }
+                                    NumberAnimation { target: hotspotIcon; property: "scale"; from: 1.3; to: 1.15; duration: 140; easing.type: Easing.OutQuad }
                                 }
 
                                 Text {
-                                    id: muteIcon
+                                    id: hotspotIcon
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     anchors.verticalCenter: parent.verticalCenter
                                     anchors.verticalCenterOffset: -8
-                                    text: muteTile.isActive ? Services.Icons.volMute : Services.Icons.speaker
+                                    text: Services.Wifi.hotspotBusy ? Services.Icons.refreshOrSpinIcon(true) : Services.Icons.wifi
                                     font.family: Services.Theme.fontSymbols
                                     font.pixelSize: 18
-                                    scale: muteTile.isActive ? 1.15 : (muteMouse.containsMouse ? 1.08 : 1.0)
-                                    color: muteTile.isActive
+                                    scale: hotspotTile.isActive ? 1.15 : (hotspotMouse.containsMouse ? 1.08 : 1.0)
+                                    color: hotspotTile.isActive
                                         ? Services.Theme.accent
-                                        : (muteMouse.containsMouse ? Services.Theme.accent : Services.Theme.textPrimary)
+                                        : (hotspotMouse.containsMouse ? Services.Theme.accent : Services.Theme.textPrimary)
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                     Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
                                 }
                                 Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
                                     anchors.bottom: parent.bottom
                                     anchors.bottomMargin: 8
-                                    text: muteTile.isActive ? "Muted" : "Mute"
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: Services.Wifi.hotspotBusy ? "Starting..." : "Hotspot"
                                     font.pixelSize: 10
-                                    font.bold: muteTile.isActive
-                                    color: muteTile.isActive ? Services.Theme.accent : Services.Theme.textSecondary
+                                    font.bold: hotspotTile.isActive
+                                    color: hotspotTile.isActive ? Services.Theme.accent : Services.Theme.textSecondary
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                 }
 
-
                                 MouseArea {
-                                    id: muteMouse
+                                    id: hotspotMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        Services.Audio.toggleMute()
-                                        if (Services.Audio.muted) {
-                                            muteAnim.restart()
-                                            mutePopAnim.restart()
+                                    onClicked: (mouse) => {
+                                        if (mouse.button === Qt.RightButton) {
+                                            Services.OverlayManager.wifiPanelVisible = false
+                                            Services.OverlayManager.btPanelVisible = false
+                                            Services.OverlayManager.audioPanelVisible = false
+                                            Services.OverlayManager.updatePanelVisible = false
+                                            Services.OverlayManager.phonePanelVisible = false
+                                            root.hotspotPanelOpen = true
+                                        } else if (!Services.Wifi.hotspotBusy) {
+                                            Services.Wifi.toggleHotspot()
+                                            hotspotAnim.restart()
+                                            hotspotPopAnim.restart()
+                                        }
+                                    }
+                                }
+
+                                // Top-right config button to open Hotspot settings
+                                Rectangle {
+                                    anchors.top: parent.top
+                                    anchors.right: parent.right
+                                    anchors.margins: 4
+                                    width: 22
+                                    height: 22
+                                    radius: 11
+                                    color: hotspotCfgMouse.containsMouse
+                                           ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12))
+                                           : "transparent"
+                                    Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: Services.Icons.chevDown
+                                        rotation: -90
+                                        font.family: Services.Theme.fontSymbols
+                                        font.pixelSize: 8
+                                        color: hotspotTile.isActive ? Services.Theme.accent : Services.Theme.textDisabled
+                                    }
+
+                                    MouseArea {
+                                        id: hotspotCfgMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            Services.OverlayManager.wifiPanelVisible = false
+                                            Services.OverlayManager.btPanelVisible = false
+                                            Services.OverlayManager.audioPanelVisible = false
+                                            Services.OverlayManager.updatePanelVisible = false
+                                            Services.OverlayManager.phonePanelVisible = false
+                                            root.hotspotPanelOpen = true
                                         }
                                     }
                                 }
@@ -1950,7 +2021,7 @@ PanelWindow {
                 radius: 20
                 clip: true
 
-                readonly property bool isOpen: Services.OverlayManager.audioPanelVisible || Services.OverlayManager.updatePanelVisible || Services.OverlayManager.phonePanelVisible
+                readonly property bool isOpen: Services.OverlayManager.audioPanelVisible || Services.OverlayManager.updatePanelVisible || Services.OverlayManager.phonePanelVisible || root.hotspotPanelOpen
 
                 opacity: isOpen ? 1 : 0
                 visible: opacity > 0.01
@@ -1993,21 +2064,24 @@ PanelWindow {
                                     Services.OverlayManager.audioPanelVisible = false
                                     Services.OverlayManager.updatePanelVisible = false
                                     Services.OverlayManager.phonePanelVisible = false
+                                    root.hotspotPanelOpen = false
                                 }
                             }
                         }
 
                         // Header Title
                         Text {
-                            text: Services.OverlayManager.wifiPanelVisible
-                                  ? "Wi-Fi Networks"
-                                  : (Services.OverlayManager.btPanelVisible
-                                     ? "Bluetooth Devices"
-                                     : (Services.OverlayManager.audioPanelVisible
-                                        ? "Sound & Devices"
-                                        : (Services.OverlayManager.phonePanelVisible
-                                           ? "Phone Hub"
-                                           : "Shell Updates & Branches")))
+                            text: root.hotspotPanelOpen
+                                  ? "Wi-Fi Hotspot"
+                                  : (Services.OverlayManager.wifiPanelVisible
+                                     ? "Wi-Fi Networks"
+                                     : (Services.OverlayManager.btPanelVisible
+                                        ? "Bluetooth Devices"
+                                        : (Services.OverlayManager.audioPanelVisible
+                                           ? "Sound & Devices"
+                                           : (Services.OverlayManager.phonePanelVisible
+                                              ? "Phone Hub"
+                                              : "Shell Updates & Branches"))))
                             color: Services.Theme.textPrimary
                             font.bold: true
                             font.pixelSize: 14
@@ -2017,7 +2091,7 @@ PanelWindow {
                         // Refresh Button (for WiFi, BT, Audio)
                         Rectangle {
                             width: 28; height: 28; radius: 14
-                            visible: !Services.OverlayManager.updatePanelVisible
+                            visible: !Services.OverlayManager.updatePanelVisible && !root.hotspotPanelOpen
                             color: refreshBtnMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)) : "transparent"
                             Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
@@ -2045,16 +2119,23 @@ PanelWindow {
 
                         Rectangle {
                             width: 38; height: 20; radius: 10
-                            visible: Services.OverlayManager.wifiPanelVisible || Services.OverlayManager.btPanelVisible
-                            color: (Services.OverlayManager.wifiPanelVisible ? Services.Wifi.enabled : Services.Bluetooth.enabled)
+                            visible: Services.OverlayManager.wifiPanelVisible || Services.OverlayManager.btPanelVisible || root.hotspotPanelOpen
+                            opacity: (root.hotspotPanelOpen && Services.Wifi.hotspotBusy) ? 0.5 : 1.0
+                            color: (root.hotspotPanelOpen
+                                    ? Services.Wifi.hotspotActive
+                                    : (Services.OverlayManager.wifiPanelVisible ? Services.Wifi.enabled : Services.Bluetooth.enabled))
                                    ? Services.Theme.accent : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
                             Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
                             Rectangle {
                                 width: 16; height: 16; radius: 8
                                 anchors.verticalCenter: parent.verticalCenter
-                                x: (Services.OverlayManager.wifiPanelVisible ? Services.Wifi.enabled : Services.Bluetooth.enabled) ? parent.width - width - 2 : 2
-                                color: (Services.OverlayManager.wifiPanelVisible ? Services.Wifi.enabled : Services.Bluetooth.enabled) ? Services.Theme.bgDeep : Services.Theme.textDisabled
+                                x: (root.hotspotPanelOpen
+                                    ? Services.Wifi.hotspotActive
+                                    : (Services.OverlayManager.wifiPanelVisible ? Services.Wifi.enabled : Services.Bluetooth.enabled)) ? parent.width - width - 2 : 2
+                                color: (root.hotspotPanelOpen
+                                        ? Services.Wifi.hotspotActive
+                                        : (Services.OverlayManager.wifiPanelVisible ? Services.Wifi.enabled : Services.Bluetooth.enabled)) ? Services.Theme.bgDeep : Services.Theme.textDisabled
                                 Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                             }
 
@@ -2062,7 +2143,8 @@ PanelWindow {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    if (Services.OverlayManager.wifiPanelVisible) Services.Wifi.toggle()
+                                    if (root.hotspotPanelOpen) Services.Wifi.toggleHotspot()
+                                    else if (Services.OverlayManager.wifiPanelVisible) Services.Wifi.toggle()
                                     else if (Services.OverlayManager.btPanelVisible) Services.Bluetooth.toggle()
                                 }
                             }
@@ -2083,6 +2165,300 @@ PanelWindow {
                             id: overlayContentCol
                             width: parent.width
                             spacing: 8
+
+                            // ── Hotspot Section ──
+                            ColumnLayout {
+                                id: hotspotSectionCol
+                                visible: root.hotspotPanelOpen
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                property bool showPassword: false
+
+                                // Status Card
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: hsStatusCol.implicitHeight + 16
+                                    radius: Services.Theme.radiusSm
+                                    color: Services.Wifi.hotspotActive
+                                           ? Qt.alpha(Services.Theme.accent, 0.16)
+                                           : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05))
+                                    border.width: Services.Wifi.hotspotActive ? 1 : 0
+                                    border.color: Qt.alpha(Services.Theme.accent, 0.4)
+
+                                    ColumnLayout {
+                                        id: hsStatusCol
+                                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                                        anchors.margins: 10
+                                        spacing: 2
+
+                                        Text {
+                                            text: Services.Wifi.hotspotBusy
+                                                  ? (Services.Wifi.hotspotActive ? "Stopping hotspot..." : "Starting hotspot...")
+                                                  : (Services.Wifi.hotspotActive ? ("Active • " + Services.Wifi.hotspotSsid) : "Hotspot is Off")
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            color: Services.Wifi.hotspotActive ? Services.Theme.accent : Services.Theme.textPrimary
+                                        }
+
+                                        Text {
+                                            text: (Services.Wifi.hotspotApIface === Services.Wifi.hotspotInetIface)
+                                                  ? ("Auto channel (1-interface) • AP: " + (Services.Wifi.hotspotApIface || "-"))
+                                                  : ("Band " + Services.Wifi.hotspotBand + " GHz (Ch " + Services.Wifi.hotspotChannel + ") • AP: " + (Services.Wifi.hotspotApIface || "-"))
+                                            font.pixelSize: 10
+                                            color: Services.Theme.textSecondary
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    visible: Services.Wifi.hotspotError !== ""
+                                    text: Services.Wifi.hotspotError
+                                    font.pixelSize: 10
+                                    color: Services.Theme.danger
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                }
+
+                                // Network Name (SSID)
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Text { text: "Network Name (SSID)"; font.pixelSize: 10; font.bold: true; color: Services.Theme.textSecondary }
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 32
+                                        radius: Services.Theme.radiusSm
+                                        color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+                                        border.width: hsSsidInput.activeFocus ? 1 : 0
+                                        border.color: Services.Theme.accent
+
+                                        HoverHandler { cursorShape: Qt.IBeamCursor }
+
+                                        TextInput {
+                                            id: hsSsidInput
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            font.pixelSize: 11
+                                            color: Services.Theme.textPrimary
+                                            selectionColor: Qt.alpha(Services.Theme.accent, 0.4)
+                                            selectedTextColor: Services.Theme.textPrimary
+                                            selectByMouse: true
+                                            clip: true
+                                            text: Services.Wifi.hotspotSsid
+                                            onTextEdited: Services.Wifi.hotspotSsid = text
+                                        }
+                                    }
+                                }
+
+                                // Password
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Text { text: "Password (min 8 chars)"; font.pixelSize: 10; font.bold: true; color: Services.Theme.textSecondary }
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 32
+                                        radius: Services.Theme.radiusSm
+                                        color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+                                        border.width: hsPwInput.activeFocus ? 1 : 0
+                                        border.color: Services.Theme.accent
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 6
+                                            spacing: 4
+
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+
+                                                HoverHandler { cursorShape: Qt.IBeamCursor }
+
+                                                TextInput {
+                                                    id: hsPwInput
+                                                    anchors.fill: parent
+                                                    verticalAlignment: TextInput.AlignVCenter
+                                                    font.pixelSize: 11
+                                                    color: Services.Theme.textPrimary
+                                                    selectionColor: Qt.alpha(Services.Theme.accent, 0.4)
+                                                    selectedTextColor: Services.Theme.textPrimary
+                                                    selectByMouse: true
+                                                    echoMode: hotspotSectionCol.showPassword ? TextInput.Normal : TextInput.Password
+                                                    clip: true
+                                                    text: Services.Wifi.hotspotPassword
+                                                    onTextEdited: Services.Wifi.hotspotPassword = text
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                width: 24
+                                                height: 22
+                                                radius: 5
+                                                color: hsEyeMouse.containsMouse
+                                                       ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08))
+                                                       : "transparent"
+                                                Behavior on color { ColorAnimation { duration: 140 } }
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: hotspotSectionCol.showPassword ? "Hide" : "Show"
+                                                    font.pixelSize: 9
+                                                    font.bold: true
+                                                    color: Services.Theme.textSecondary
+                                                }
+
+                                                MouseArea {
+                                                    id: hsEyeMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: hotspotSectionCol.showPassword = !hotspotSectionCol.showPassword
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Frequency Band
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    readonly property bool singleIface: Services.Wifi.hotspotApIface === Services.Wifi.hotspotInetIface
+                                    Text {
+                                        text: parent.singleIface ? "Frequency Band (only used when Wi-Fi is not connected)" : "Frequency Band"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: Services.Theme.textSecondary
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Repeater {
+                                            model: [
+                                                { label: "5 GHz (Ch 149)", band: "5", ch: 149 },
+                                                { label: "2.4 GHz (Ch 1)", band: "2.4", ch: 1 },
+                                                { label: "2.4 GHz (Ch 6)", band: "2.4", ch: 6 }
+                                            ]
+                                            delegate: Rectangle {
+                                                id: bandPill
+                                                required property var modelData
+                                                readonly property bool selected: Services.Wifi.hotspotBand === modelData.band && Services.Wifi.hotspotChannel === modelData.ch
+                                                Layout.fillWidth: true
+                                                height: 28
+                                                radius: Services.Theme.radiusSm
+                                                color: selected
+                                                       ? Qt.alpha(Services.Theme.accent, 0.22)
+                                                       : (bandMouse.containsMouse
+                                                          ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(0, 0, 0, 0.09))
+                                                          : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.05)))
+                                                border.width: selected ? 1 : 0
+                                                border.color: Services.Theme.accent
+                                                Behavior on color { ColorAnimation { duration: 150 } }
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: bandPill.modelData.label
+                                                    font.pixelSize: 10
+                                                    font.bold: bandPill.selected
+                                                    color: bandPill.selected ? Services.Theme.accent : Services.Theme.textSecondary
+                                                }
+                                                MouseArea {
+                                                    id: bandMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        Services.Wifi.hotspotBand = bandPill.modelData.band
+                                                        Services.Wifi.hotspotChannel = bandPill.modelData.ch
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Adapter Routing
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 34
+                                    radius: Services.Theme.radiusSm
+                                    color: Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 8
+                                        Text {
+                                            text: (Services.Wifi.hotspotApIface === Services.Wifi.hotspotInetIface)
+                                                  ? ("Shares current Wi-Fi (" + (Services.Wifi.hotspotApIface || "-") + ") • channel follows it")
+                                                  : ("AP: " + (Services.Wifi.hotspotApIface || "-") + "  ←  Internet: " + (Services.Wifi.hotspotInetIface || "-"))
+                                            font.pixelSize: 10
+                                            color: Services.Theme.textSecondary
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Rectangle {
+                                            visible: Services.Wifi.adapters.length > 1
+                                            implicitWidth: swapTxt.implicitWidth + 14
+                                            height: 22
+                                            radius: 6
+                                            color: swapMouse.containsMouse ? Qt.alpha(Services.Theme.accent, 0.3) : Qt.alpha(Services.Theme.accent, 0.18)
+                                            Behavior on color { ColorAnimation { duration: 140 } }
+                                            Text {
+                                                id: swapTxt
+                                                anchors.centerIn: parent
+                                                text: "Swap"
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                                color: Services.Theme.accent
+                                            }
+                                            MouseArea {
+                                                id: swapMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    const oldAp = Services.Wifi.hotspotApIface
+                                                    Services.Wifi.hotspotApIface = Services.Wifi.hotspotInetIface
+                                                    Services.Wifi.hotspotInetIface = oldAp
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Primary Apply / Start / Restart Action Button
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 34
+                                    radius: Services.Theme.radiusSm
+                                    opacity: Services.Wifi.hotspotBusy ? 0.6 : 1.0
+                                    color: hsApplyMouse.containsMouse ? Qt.lighter(Services.Theme.accent, 1.1) : Services.Theme.accent
+                                    Behavior on color { ColorAnimation { duration: 140 } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: Services.Wifi.hotspotBusy
+                                              ? "Please wait..."
+                                              : (Services.Wifi.hotspotActive ? "Apply & Restart Hotspot" : "Start Hotspot")
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: Services.Theme.bgOnAccent
+                                    }
+
+                                    MouseArea {
+                                        id: hsApplyMouse
+                                        anchors.fill: parent
+                                        enabled: !Services.Wifi.hotspotBusy
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: Services.Wifi.startHotspot()
+                                    }
+                                }
+                            }
 
                             // ── Wi-Fi Section ──
                             ColumnLayout {
@@ -2128,6 +2504,8 @@ PanelWindow {
                                     }
                                 }
 
+                                Local.WifiAdapterList {}
+
                                 Text {
                                     visible: !Services.Wifi.enabled
                                     text: "Wi-Fi is turned off"
@@ -2137,7 +2515,15 @@ PanelWindow {
                                 }
 
                                 Text {
-                                    visible: Services.Wifi.enabled && Services.Wifi.networks.length === 0 && !Services.Wifi.scanning
+                                    visible: Services.Wifi.enabled && !Services.Wifi.selectedAdapterManaged
+                                    text: "Selected adapter is disabled"
+                                    font.pixelSize: 11
+                                    color: Services.Theme.textDisabled
+                                    Layout.alignment: Qt.AlignHCenter
+                                }
+
+                                Text {
+                                    visible: Services.Wifi.enabled && Services.Wifi.selectedAdapterManaged && Services.Wifi.networks.length === 0 && !Services.Wifi.scanning
                                     text: "No networks found"
                                     font.pixelSize: 11
                                     color: Services.Theme.textDisabled
@@ -2145,7 +2531,7 @@ PanelWindow {
                                 }
 
                                 Repeater {
-                                    model: Services.Wifi.enabled ? Services.Wifi.networks : []
+                                    model: (Services.Wifi.enabled && Services.Wifi.selectedAdapterManaged) ? Services.Wifi.networks : []
                                     delegate: Rectangle {
                                         id: wifiPanelNetRow
                                         required property var modelData

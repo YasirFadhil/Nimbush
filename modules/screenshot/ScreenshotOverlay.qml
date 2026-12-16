@@ -203,7 +203,7 @@ Scope {
                     anchors.fill: parent
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    cursorShape: Qt.CrosshairCursor
+                    cursorShape: Qt.SizeAllCursor
 
                     onPressed: (mouse) => {
                         keyScope.forceActiveFocus()

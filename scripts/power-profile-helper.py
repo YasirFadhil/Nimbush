@@ -248,10 +248,17 @@ def run_tlp_command(args):
     for tp in candidate_paths:
         try:
             res = subprocess.run(
-                ["sudo", "-n", tp] + args, capture_output=True, text=True, timeout=3
+                ["sudo", "-n", tp] + args, capture_output=True, text=True, timeout=20
             )
             if res.returncode == 0:
                 return True, res.stdout.strip()
+            err = (res.stderr or res.stdout).lower()
+            if "password is required" not in err and "not allowed" not in err:
+                msg = (res.stderr or res.stdout).strip()
+                if msg:
+                    return False, msg
+        except subprocess.TimeoutExpired:
+            return False, f"tlp command timed out ({' '.join(args)})"
         except Exception:
             pass
 
@@ -274,7 +281,7 @@ def run_tlp_command(args):
                     env=env,
                     capture_output=True,
                     text=True,
-                    timeout=5,
+                    timeout=30,
                 )
                 if res.returncode == 0:
                     return True, res.stdout.strip()

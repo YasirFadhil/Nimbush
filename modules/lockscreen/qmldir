@@ -1,3 +1,7 @@
 module modules.lockscreen
 Lockscreen 1.0 Lockscreen.qml
 LockscreenControlCenter 1.0 LockscreenControlCenter.qml
+LockscreenNotifCard 1.0 LockscreenNotifCard.qml
+LockscreenOsd 1.0 LockscreenOsd.qml
+LockscreenOsdGlyph 1.0 LockscreenOsdGlyph.qml
+LockscreenOsdText 1.0 LockscreenOsdText.qml

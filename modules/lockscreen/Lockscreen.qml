@@ -97,6 +97,14 @@ Scope {
     readonly property bool isMinimal: lockLayout === "minimal"
     readonly property bool isDefault: !isCompact && !isMinimal
 
+    // Glass tokens, same look as Battery / Sysmon / Calendar panels
+    readonly property bool glassDark: Services.Theme ? Services.Theme.isDark : true
+    readonly property color glassBg: glassDark ? Qt.rgba(0.14, 0.14, 0.15, 0.70) : Qt.rgba(1, 1, 1, 0.72)
+    readonly property color glassBorder: glassDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+    readonly property color tileBg: glassDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)
+    readonly property color tileBgHover: glassDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0, 0, 0, 0.09)
+    readonly property color tileBorder: glassDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.07)
+
     function numberToWords(num) {
         const ones = ["ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN", "NINETEEN"];
         const tens = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY"];
@@ -967,6 +975,15 @@ Scope {
                     opacity: root.isCompact ? 0.0 : 1.0
                     scale: 1.0
 
+                    // Lockscreen OSD controller (volume / brightness / charging / caps lock).
+                    // No visuals: the lock island below draws it as a third state.
+                    LockscreenOsd {
+                        id: lockOsd
+                        lockActive: root.isLocked && root.isRevealed && !root.isUnlockingWithGenie
+                        suppressed: root.isFaceActive || root.isDeviceLockedPeek || root.lockscreenCcOpen || !root.isDefault
+                        capsLockOn: root.capsLockOn
+                    }
+
                     // Center: Dynamic Island (Apple Face ID & Status Capsule)
                     // Phase-synced with desktop bar island via barIslandProgress:
                     //   locking   → lock island fades IN  as bar island fades OUT (barP 1→0)
@@ -990,6 +1007,8 @@ Scope {
                         )
 
                         readonly property bool isIslandExpanded: (root.faceIconActive || root.isFaceActive)
+                        // OSD is the lowest-priority island state: Face ID and the "Device Locked" peek win
+                        readonly property bool isOsd: lockOsd.shown && !isIslandExpanded && !root.isDeviceLockedPeek
 
                         // barP: 1.0 = desktop bar fully visible; 0.0 = locked/hidden
                         readonly property real barP: Services.OverlayManager ? Services.OverlayManager.barIslandProgress : 0.0
@@ -1015,12 +1034,13 @@ Scope {
                         border.color: {
                             if (lockIsland.isIslandExpanded && Services.FaceId && Services.FaceId.status === "detected") return "#38bdf8"
                             if (root.isDeviceLockedPeek) return Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.35)
+                            if (lockIsland.isOsd) return Services.Theme.borderHighlight
                             return Services.Theme.borderSubtle
                         }
                         border.width: (((lockIsland.isIslandExpanded && Services.FaceId && Services.FaceId.status === "detected") || root.isDeviceLockedPeek) ? 1.5 : 1)
 
-                        width: lockIsland.isIslandExpanded ? 160 : (root.isDeviceLockedPeek ? 218 : 140)
-                        height: lockIsland.isIslandExpanded ? 96 : (root.isDeviceLockedPeek ? 44 : 32)
+                        width: lockIsland.isIslandExpanded ? 160 : (root.isDeviceLockedPeek ? 218 : (lockIsland.isOsd ? lockOsd.openWidth : 140))
+                        height: lockIsland.isIslandExpanded ? 96 : (root.isDeviceLockedPeek ? 44 : (lockIsland.isOsd ? lockOsd.openHeight : 32))
                         radius: lockIsland.isIslandExpanded ? 28 : (height / 2)
 
                         Behavior on width  { enabled: !root.isUnlockingWithGenie; NumberAnimation { duration: 340; easing.type: Easing.OutBack; easing.overshoot: 1.10 } }
@@ -1061,6 +1081,7 @@ Scope {
 
                             readonly property bool isFace: root.faceIconActive
                             readonly property bool isPeek: root.isDeviceLockedPeek && !isFace
+                            readonly property bool isOsd: lockIsland.isOsd && !isFace && !isPeek
 
                             // Exact coordinates:
                             // Dot: Center x=60, y=6, w=20
@@ -1071,17 +1092,20 @@ Scope {
                             x: {
                                 if (masterMorphIcon.isFace) return 63
                                 if (masterMorphIcon.isPeek) return 10
+                                if (masterMorphIcon.isOsd) return 10
                                 if (root.hasPeekedLocked && !root.isFaceVerified) return 14
                                 return 60
                             }
                             y: {
                                 if (masterMorphIcon.isFace) return 16
                                 if (masterMorphIcon.isPeek) return 8
+                                if (masterMorphIcon.isOsd) return 11
                                 return 6
                             }
                             width: {
                                 if (masterMorphIcon.isFace) return 34
                                 if (masterMorphIcon.isPeek) return 28
+                                if (masterMorphIcon.isOsd) return 32
                                 return 20
                             }
                             height: width
@@ -1108,6 +1132,17 @@ Scope {
                                     easing.overshoot: 1.10
                                 }
                             }
+
+                            property real osdProgress: isOsd ? 1.0 : 0.0
+                            Behavior on osdProgress {
+                                NumberAnimation {
+                                    duration: 340
+                                    easing.type: Easing.OutBack
+                                    easing.overshoot: 1.10
+                                }
+                            }
+                            // Face ID and OSD are mutually exclusive: whichever is active dissolves the lock glyph
+                            readonly property real coreProgress: Math.max(faceProgress, osdProgress)
 
                             // Parabolic in-flight factor: 0.0 at rest, 1.0 at peak velocity (mid-flight)
                             readonly property real faceTransitFactor: 4.0 * faceProgress * (1.0 - faceProgress)
@@ -1141,13 +1176,20 @@ Scope {
                                 Behavior on opacity { NumberAnimation { duration: 220 } }
                             }
 
+                            // 1b. OSD bubble fill + event icon (blooms out of the lock glyph's spot)
+                            LockscreenOsdGlyph {
+                                anchors.fill: parent
+                                osd: lockOsd
+                                progress: masterMorphIcon.osdProgress
+                            }
+
                             // 2. Glyph Layer (Dot ● -> Lock 󰌾 -> Unlock 󰌿)
                             Item {
                                 id: glyphLayer
                                 anchors.fill: parent
                                 // Smoothly dissolves in the first half of flight as the icon glides to center
-                                opacity: Math.max(0.0, 1.0 - masterMorphIcon.faceProgress * 2.2)
-                                scale: 1.0 + masterMorphIcon.faceProgress * 0.15
+                                opacity: Math.max(0.0, 1.0 - masterMorphIcon.coreProgress * 2.2)
+                                scale: 1.0 + masterMorphIcon.coreProgress * 0.15
 
                                 Text {
                                     id: morphTextGlyph
@@ -1234,6 +1276,13 @@ Scope {
                             id: contentLabelsOverlay
                             anchors.fill: parent
                             z: 5
+
+                            // 0. OSD text (title / bar / detail)
+                            LockscreenOsdText {
+                                anchors.fill: parent
+                                osd: lockOsd
+                                progress: masterMorphIcon.osdProgress
+                            }
 
                             // 1. Device Locked Peek Details (Horizontal Slide + Unfurl from behind badge)
                             Item {
@@ -1386,8 +1435,8 @@ Scope {
                         implicitWidth: combinedContentRow.implicitWidth + 24
                         width: implicitWidth
                         radius: 14
-                        color: pillMouse.containsMouse ? Services.Theme.bgHover : Services.Theme.surface
-                        border.color: root.lockscreenCcOpen ? Services.Theme.accent : (pillMouse.containsMouse ? Services.Theme.borderHighlight : Services.Theme.border)
+                        color: pillMouse.containsMouse ? root.tileBgHover : root.glassBg
+                        border.color: root.lockscreenCcOpen ? Services.Theme.accent : (pillMouse.containsMouse ? Services.Theme.borderHighlight : root.glassBorder)
                         border.width: 1
                         visible: root.isDefault && (Services.Config ? Services.Config.lockscreenShowStatusPill : true)
 
@@ -1462,7 +1511,7 @@ Scope {
                                     text: Services.Icons.powerIcon(Services.Power.charging, (Services.Power.percentage || 0) * 100)
                                     font.family: Services.Theme.fontSymbols
                                     font.pixelSize: Services.Theme.fontSizeMd
-                                    color: Services.Power.isLow ? "#ff4444" : (Services.Power.isWarning ? "#e06c75" : (Services.PowerProfile.saverEnabled ? "#ff9800" : ((pillMouse.containsMouse || root.lockscreenCcOpen) ? Services.Theme.accent : Services.Theme.textPrimary)))
+                                    color: Services.Power.isLow ? Services.Theme.danger : (Services.Power.isWarning ? Services.Theme.warning : (Services.PowerProfile.saverEnabled ? "#f59e0b" : ((pillMouse.containsMouse || root.lockscreenCcOpen) ? Services.Theme.accent : Services.Theme.textPrimary)))
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
                                     SequentialAnimation {
@@ -1479,7 +1528,7 @@ Scope {
                                     font.family: Services.Theme.fontMono
                                     font.pixelSize: Services.Theme.fontSizeMd
                                     font.bold: true
-                                    color: Services.Power.isLow ? "#ff4444" : (Services.Power.isWarning ? "#e06c75" : (Services.PowerProfile.saverEnabled ? "#ff9800" : ((pillMouse.containsMouse || root.lockscreenCcOpen) ? Services.Theme.accent : Services.Theme.textSecondary)))
+                                    color: Services.Power.isLow ? Services.Theme.danger : (Services.Power.isWarning ? Services.Theme.warning : (Services.PowerProfile.saverEnabled ? "#f59e0b" : ((pillMouse.containsMouse || root.lockscreenCcOpen) ? Services.Theme.accent : Services.Theme.textSecondary)))
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                 }
                             }
@@ -1779,8 +1828,8 @@ Scope {
                                 height: 48
                                 implicitWidth: compactRow.implicitWidth + 32
                                 radius: 24
-                                color: Qt.rgba(Services.Theme.surfaceVariant.r, Services.Theme.surfaceVariant.g, Services.Theme.surfaceVariant.b, 0.75)
-                                border.color: Services.Theme.borderHighlight
+                                color: root.glassBg
+                                border.color: root.glassBorder
                                 border.width: 1
 
                                 RowLayout {
@@ -1932,7 +1981,7 @@ Scope {
                                 visible: topClockColumn.clockStyle === "radial"
                                 Layout.alignment: Qt.AlignHCenter
                                 width: 154; height: 154; radius: 77
-                                color: Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.65)
+                                color: root.glassBg
                                 border.color: Services.Theme.accent
                                 border.width: 2.5
 
@@ -1974,8 +2023,8 @@ Scope {
                                 Layout.alignment: Qt.AlignHCenter
                                 implicitWidth: cyberCol.implicitWidth + 40
                                 implicitHeight: cyberCol.implicitHeight + 24
-                                radius: 8
-                                color: Qt.rgba(0, 0, 0, 0.75)
+                                radius: 14
+                                color: root.glassBg
                                 border.color: Services.Theme.accent
                                 border.width: 1.5
 
@@ -2155,10 +2204,10 @@ Scope {
                                         width: 14; height: 14; radius: 7
                                         color: (pwTextInput.text.length > index)
                                             ? (root.isError ? Services.Theme.danger : Services.Theme.accent)
-                                            : Qt.rgba(Services.Theme.surfaceVariant.r, Services.Theme.surfaceVariant.g, Services.Theme.surfaceVariant.b, 0.7)
+                                            : root.tileBg
                                         border.color: (pwTextInput.text.length > index)
                                             ? (root.isError ? Services.Theme.danger : Services.Theme.accent)
-                                            : Services.Theme.border
+                                            : root.tileBorder
                                         border.width: 1.5
                                         scale: (pwTextInput.text.length > index) ? 1.15 : 1.0
 
@@ -2186,15 +2235,12 @@ Scope {
                                 clip: true
                                 color: {
                                     if (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots")) return "transparent"
-                                    if (!root.isCompact && centerAuthCard.inputStyle === "box") return Services.Theme.bgElevated
-                                    return pwTextInput.activeFocus
-                                        ? Qt.rgba(Services.Theme.surfaceVariant.r, Services.Theme.surfaceVariant.g, Services.Theme.surfaceVariant.b, 0.85)
-                                        : Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.65)
+                                    return pwTextInput.activeFocus ? root.glassBg : Qt.rgba(root.glassBg.r, root.glassBg.g, root.glassBg.b, root.glassBg.a * 0.8)
                                 }
                                 border.color: (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots"))
                                     ? "transparent"
-                                    : (root.isError ? Services.Theme.danger : (pwTextInput.activeFocus ? Services.Theme.accent : Services.Theme.border))
-                                border.width: (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots")) ? 0 : 1.5
+                                    : (root.isError ? Services.Theme.danger : (pwTextInput.activeFocus ? Services.Theme.accent : root.glassBorder))
+                                border.width: (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots")) ? 0 : (pwTextInput.activeFocus || root.isError ? 1.5 : 1)
 
                                 visible: opacity > 0.01
                                 opacity: centerAuthCard.showPasswordBox ? 1.0 : 0.0
@@ -2375,6 +2421,34 @@ Scope {
                                             visible: pwTextInput.text.length === 0 && !root.isAuthenticating
                                         }
                                     }
+
+                                    // Trailing Show / Hide Password Toggle
+                                    Item {
+                                        Layout.preferredWidth: 18
+                                        Layout.preferredHeight: 18
+                                        Layout.alignment: Qt.AlignVCenter
+                                        visible: pwTextInput.text.length > 0 && !root.isAuthenticating
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: root.showPassword ? Services.Icons.eyeClosed : Services.Icons.eyeOpen
+                                            font.family: Services.Theme.fontSymbols
+                                            font.pixelSize: 11
+                                            color: eyeMouse.containsMouse ? Services.Theme.accent : Services.Theme.textTertiary
+                                            Behavior on color { ColorAnimation { duration: 150 } }
+                                        }
+
+                                        MouseArea {
+                                            id: eyeMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.showPassword = !root.showPassword
+                                                pwTextInput.forceActiveFocus()
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -2427,8 +2501,8 @@ Scope {
                                     height: centerAuthCard.avatarSize
                                     source: Services.OsInfo.avatarPath.length > 0 ? Services.OsInfo.avatarPath : ("file://" + (Quickshell.env("HOME") || "/home/" + (Quickshell.env("USER") || "user")) + "/.face")
                                     shapeRadius: centerAuthCard.avatarRadius
-                                    backgroundColor: Services.Theme.surfaceVariant
-                                    borderColor: pwTextInput.activeFocus ? Services.Theme.accent : Services.Theme.border
+                                    backgroundColor: root.glassBg
+                                    borderColor: pwTextInput.activeFocus ? Services.Theme.accent : root.glassBorder
                                     borderWidth: 1.5
                                     fallbackText: {
                                         const u = (Services.OsInfo.username || root.username) || "U"
@@ -2534,10 +2608,10 @@ Scope {
                             height: 24
                             implicitWidth: minNotifRow.implicitWidth + 16
                             radius: 12
-                            color: Qt.rgba(Services.Theme.surfaceVariant.r, Services.Theme.surfaceVariant.g, Services.Theme.surfaceVariant.b, 0.6)
-                            border.color: Services.Theme.border
+                            color: root.glassBg
+                            border.color: root.glassBorder
                             border.width: 1
-                            visible: root.isMinimal && root.notifCount > 0 && (root.isRevealed || root.isUnlockingWithGenie) && (Services.Config ? Services.Config.lockscreenShowNotifs : true)
+                            visible: root.isMinimal && (Services.Config ? Services.Config.lockscreenShowNotifs : true) && opacity > 0.001
                             opacity: {
                                 if (!root.isMinimal || root.notifCount <= 0) return 0.0
                                 if (root.isUnlockingWithGenie) {
@@ -2581,12 +2655,152 @@ Scope {
                         Item {
                             id: notifStackContainer
                             anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: topClockColumn.bottom
-                            anchors.topMargin: 36
+                            // iPhone-style: stack sits right above the password field and grows upward
+                            anchors.bottom: centerAuthCard.top
+                            anchors.bottomMargin: -6   // input starts 20px below centerAuthCard's top, keep a 14px gap
                             width: Math.min(mainContainer.width - 50, 320)
-                            height: 90
                             z: 100
-                            visible: !root.isMinimal && root.notifCount > 0 && (root.isRevealed || root.isUnlockingWithGenie) && (Services.Config ? Services.Config.lockscreenShowNotifs : true)
+
+                            // iPhone-style pile: newest card in front, older ones peek out underneath.
+                            // Tap the pile to open it into a list (grows upward, scroll for older ones).
+                            property bool expanded: false
+                            property int activeIndex: 0
+                            property bool clearing: false
+                            // Height of the currently active front card in shrunk deck mode
+                            property real frontH: 0
+                            Behavior on frontH { NumberAnimation { duration: 340; easing.type: Easing.OutQuart } }
+                            property real totalExpandedH: 0
+                            readonly property int hiddenCount: Math.max(0, root.notifCount - 1)
+                            readonly property int remainingBehind: Math.max(0, root.notifCount - 1 - activeIndex)
+                            readonly property int wantedPeek: Math.min(2, remainingBehind)
+                            property real peekExtra: wantedPeek === 0 ? 0 : (wantedPeek === 1 ? 8 : 15)
+                            Behavior on peekExtra { NumberAnimation { duration: 340; easing.type: Easing.OutQuart } }
+                            readonly property real maxListH: Math.max(120, (centerAuthCard.y + 6) - (topClockColumn.y + topClockColumn.height + 16) - 28)
+                            readonly property real expandedListH: Math.min(totalExpandedH, maxListH)
+
+                            // ── Morph drivers ──
+                            // morph: geometry (soft spring on expand, clean tuck on collapse)
+                            // fade : opacity / content / header (no overshoot, staggered per part)
+                            readonly property int morphDuration: expanded ? 460 : 340
+                            property real morph: expanded ? 1 : 0
+                            Behavior on morph {
+                                NumberAnimation {
+                                    duration: notifStackContainer.morphDuration
+                                    easing.type: notifStackContainer.expanded ? Easing.OutBack : Easing.OutCubic
+                                    easing.overshoot: 0.8
+                                }
+                            }
+                            property real fade: expanded ? 1 : 0
+                            Behavior on fade {
+                                NumberAnimation {
+                                    duration: notifStackContainer.morphDuration
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+
+                            // List height only animates by itself when the list is already open (add / remove while expanded)
+                            property real animListH: 28 + expandedListH
+                            Behavior on animListH {
+                                enabled: notifStackContainer.expanded && notifStackContainer.morph > 0.99
+                                NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                            }
+                            readonly property real deckH: frontH + peekExtra
+                            height: deckH + (animListH - deckH) * morph
+
+                            // contentY follows the same curve as the morph
+                            NumberAnimation {
+                                id: scrollAnim
+                                target: notifScroll
+                                property: "contentY"
+                                duration: notifStackContainer.morphDuration
+                                easing.type: notifStackContainer.expanded ? Easing.OutBack : Easing.OutCubic
+                                easing.overshoot: 0.8
+                            }
+                            // keeps the list glued to the bottom while cards are added / removed
+                            NumberAnimation {
+                                id: stickAnim
+                                target: notifScroll
+                                property: "contentY"
+                                duration: 260
+                                easing.type: Easing.OutCubic
+                            }
+
+                            function syncLayout() {
+                                const prevMax = Math.max(0, totalExpandedH - expandedListH)
+                                const curTarget = stickAnim.running ? stickAnim.to : notifScroll.contentY
+                                const wasAtBottom = expanded && morph > 0.99 && !scrollAnim.running
+                                                    && !notifScroll.dragging && !notifScroll.flicking
+                                                    && curTarget >= prevMax - 2
+
+                                let yPos = 0
+                                for (let i = cardRepeater.count - 1; i >= 0; i--) {
+                                    const it = cardRepeater.itemAt(i)
+                                    if (!it) continue
+                                    it.expandedY = yPos
+                                    yPos += it.layoutH + (i > 0 ? it.layoutGap : 0)
+                                }
+                                totalExpandedH = yPos
+                                if (activeIndex >= cardRepeater.count) activeIndex = Math.max(0, cardRepeater.count - 1)
+                                const activeIt = cardRepeater.itemAt(activeIndex)
+                                if (activeIt) frontH = activeIt.naturalH
+
+                                if (wasAtBottom) {
+                                    const newMax = Math.max(0, totalExpandedH - expandedListH)
+                                    if (Math.abs(newMax - curTarget) > 0.5) {
+                                        stickAnim.stop()
+                                        stickAnim.to = newMax
+                                        stickAnim.restart()
+                                    }
+                                }
+                            }
+
+                            // Staggered "clear all": every card swipes out one after another, then the history is wiped once
+                            function clearAll() {
+                                if (clearing) return
+                                clearing = true
+                                const n = cardRepeater.count
+                                for (let i = 0; i < n; i++) {
+                                    const it = cardRepeater.itemAt(i)
+                                    if (it) it.startDismiss(i * 35, false)
+                                }
+                                clearTimer.interval = Math.max(0, (n - 1) * 35) + 340
+                                clearTimer.restart()
+                            }
+                            Timer {
+                                id: clearTimer
+                                repeat: false
+                                onTriggered: {
+                                    Services.Notifications.clearHistory()
+                                    notifStackContainer.clearing = false
+                                }
+                            }
+
+                            onHiddenCountChanged: {
+                                if (hiddenCount === 0) expanded = false
+                                if (activeIndex >= root.notifCount) activeIndex = Math.max(0, root.notifCount - 1)
+                                Qt.callLater(syncLayout)
+                            }
+                            onActiveIndexChanged: Qt.callLater(syncLayout)
+                            onExpandedChanged: {
+                                syncLayout()
+                                if (!expanded) activeIndex = 0
+                                stickAnim.stop()
+                                scrollAnim.stop()
+                                scrollAnim.to = expanded ? Math.max(0, totalExpandedH - expandedListH) : 0
+                                scrollAnim.restart()
+                            }
+
+                            Connections {
+                                target: root
+                                function onIsRevealedChanged() {
+                                    if (!root.isRevealed) {
+                                        notifStackContainer.expanded = false
+                                        notifStackContainer.activeIndex = 0
+                                        notifScroll.contentY = 0
+                                    }
+                                }
+                            }
+                            visible: !root.isMinimal && (Services.Config ? Services.Config.lockscreenShowNotifs : true) && opacity > 0.001
                             opacity: {
                                 if (root.isMinimal || root.notifCount <= 0) return 0.0
                                 if (root.isUnlockingWithGenie) {
@@ -2604,32 +2818,254 @@ Scope {
                                 enabled: !root.isUnlockingWithGenie
                                 NumberAnimation { duration: 300 }
                             }
-                            Behavior on anchors.topMargin {
+                            Behavior on anchors.bottomMargin {
                                 enabled: !root.isUnlockingWithGenie
                                 NumberAnimation { duration: 300; easing.type: Easing.OutCubic }
                             }
 
-                            Repeater {
-                                model: Services.Notifications.historyList
+                            // Header (expanded only): Show less / Clear all. Appears late on expand, leaves early on collapse.
+                            Item {
+                                id: notifHeader
+                                readonly property real hs: {
+                                    const t = Math.max(0, Math.min(1, (notifStackContainer.fade - 0.45) / 0.45))
+                                    return t * t * (3 - 2 * t)
+                                }
+                                opacity: hs
+                                visible: opacity > 0.01
+                                width: parent.width
+                                height: 24
+                                transform: Translate { y: (1 - notifHeader.hs) * -8 }
 
-                                delegate: NotifModule.PopupCard {
-                                    required property var modelData
-                                    required property int index
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 22
+                                    width: lessTxt.implicitWidth + 20
+                                    radius: 11
+                                    color: lessMouse.containsMouse ? root.tileBgHover : root.glassBg
+                                    border.color: root.glassBorder
+                                    border.width: 1
+                                    Behavior on color { ColorAnimation { duration: 150 } }
 
-                                    visible: index < 2
-                                    notif: modelData
+                                    Text {
+                                        id: lessTxt
+                                        anchors.centerIn: parent
+                                        text: "Show less"
+                                        color: Services.Theme.textPrimary
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    MouseArea {
+                                        id: lessMouse
+                                        anchors.fill: parent
+                                        enabled: notifStackContainer.expanded
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: notifStackContainer.expanded = false
+                                    }
+                                }
 
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: notifStackContainer.width
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 22
+                                    width: clearTxt.implicitWidth + 20
+                                    radius: 11
+                                    opacity: root.notifCount > 1 ? 1.0 : 0.0
+                                    visible: opacity > 0.01
+                                    Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                    color: clearMouse.containsMouse ? root.tileBgHover : root.glassBg
+                                    border.color: root.glassBorder
+                                    border.width: 1
+                                    Behavior on color { ColorAnimation { duration: 150 } }
 
-                                    // Overlap Effect (Solid color, older card peeks UPWARDS)
-                                    z: 20 - index
-                                    y: -index * 8
-                                    scale: index === 0 ? 1.0 : 0.96
-                                    opacity: 1.0
+                                    Text {
+                                        id: clearTxt
+                                        anchors.centerIn: parent
+                                        text: "Clear all"
+                                        color: Services.Theme.textPrimary
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    MouseArea {
+                                        id: clearMouse
+                                        anchors.fill: parent
+                                        enabled: notifStackContainer.expanded && !notifStackContainer.clearing
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: notifStackContainer.clearAll()
+                                    }
+                                }
+                            }
 
-                                    Behavior on y { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
-                                    Behavior on scale { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                            // ── Unified Morphing Deck <-> Expanded List ──
+                            Flickable {
+                                id: notifScroll
+                                anchors {
+                                    top: parent.top
+                                    topMargin: 28 * notifStackContainer.morph
+                                    left: parent.left
+                                    right: parent.right
+                                    bottom: parent.bottom
+                                }
+
+                                contentWidth: width
+                                contentHeight: notifStackContainer.morph > 0.001 ? Math.max(height, notifStackContainer.totalExpandedH) : height
+                                clip: notifStackContainer.morph > 0.001
+                                boundsBehavior: Flickable.StopAtBounds
+                                interactive: notifStackContainer.expanded && contentHeight > height
+
+                                WheelHandler {
+                                    enabled: !notifStackContainer.expanded && root.notifCount > 1
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                    onWheel: (event) => {
+                                        if (event.angleDelta.y < 0) {
+                                            notifStackContainer.activeIndex = Math.min(root.notifCount - 1, notifStackContainer.activeIndex + 1)
+                                        } else if (event.angleDelta.y > 0) {
+                                            notifStackContainer.activeIndex = Math.max(0, notifStackContainer.activeIndex - 1)
+                                        }
+                                        event.accepted = true
+                                    }
+                                }
+
+                                Repeater {
+                                    id: cardRepeater
+                                    model: Services.Notifications.historyList
+                                    onCountChanged: Qt.callLater(notifStackContainer.syncLayout)
+
+                                    delegate: Item {
+                                        id: cardSlot
+                                        required property var modelData
+                                        required property int index
+
+                                        // ── Layout ──
+                                        property real expandedY: 0
+                                        Behavior on expandedY {
+                                            enabled: notifStackContainer.expanded && notifStackContainer.morph > 0.99
+                                            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                                        }
+                                        readonly property real naturalH: morphCard.implicitHeight
+                                        onNaturalHChanged: Qt.callLater(notifStackContainer.syncLayout)
+
+                                        // ── Dismiss / entry state ──
+                                        property bool dismissing: false
+                                        property var dismissId: undefined
+                                        property real dismissP: 0
+                                        property real enterP: 1
+                                        // fade/slide first, then the gap closes (so neighbours glide instead of jump)
+                                        readonly property real collapseP: Math.max(0, (dismissP - 0.3) / 0.7)
+                                        readonly property real layoutH: naturalH * (1 - collapseP)
+                                        readonly property real layoutGap: 8 * (1 - collapseP)
+                                        onLayoutHChanged: Qt.callLater(notifStackContainer.syncLayout)
+
+                                        Component.onCompleted: {
+                                            // only animate cards that arrive while the lockscreen is already showing
+                                            if (root.isRevealed && !root.isUnlockingWithGenie) {
+                                                enterP = 0
+                                                enterAnim.start()
+                                            }
+                                            Qt.callLater(notifStackContainer.syncLayout)
+                                        }
+
+                                        NumberAnimation {
+                                            id: enterAnim
+                                            target: cardSlot
+                                            property: "enterP"
+                                            from: 0; to: 1
+                                            duration: 420
+                                            easing.type: Easing.OutCubic
+                                        }
+
+                                        SequentialAnimation {
+                                            id: dismissAnim
+                                            property int startDelay: 0
+                                            property bool commit: true
+                                            PauseAnimation { duration: dismissAnim.startDelay }
+                                            NumberAnimation {
+                                                target: cardSlot
+                                                property: "dismissP"
+                                                from: 0; to: 1
+                                                duration: 280
+                                                easing.type: Easing.OutCubic
+                                            }
+                                            ScriptAction {
+                                                script: {
+                                                    if (dismissAnim.commit && cardSlot.dismissId !== undefined)
+                                                        Services.Notifications.dismiss(cardSlot.dismissId)
+                                                }
+                                            }
+                                        }
+
+                                        function startDismiss(delay, commit) {
+                                            if (dismissing) return
+                                            dismissing = true
+                                            dismissId = modelData ? modelData.notifId : undefined
+                                            dismissAnim.startDelay = delay
+                                            dismissAnim.commit = commit
+                                            dismissAnim.start()
+                                        }
+
+                                        // ── Morph progress (per card) ──
+                                        readonly property int depth: index - notifStackContainer.activeIndex
+                                        // cards further from the front start later on expand / finish earlier on collapse (accordion cascade)
+                                        readonly property real dly: Math.min(index, 4) * 0.05
+                                        readonly property real mm: Math.max(0, (notifStackContainer.morph - dly) / (1 - dly))
+                                        readonly property real ff: Math.max(0, Math.min(1, (notifStackContainer.fade - dly) / (1 - dly)))
+                                        // content (text / icons) fades in late and out early, so the shape morphs first, details follow
+                                        readonly property real cf: {
+                                            const t = Math.max(0, Math.min(1, (notifStackContainer.fade - 0.25 - dly) / 0.5))
+                                            return t * t * (3 - 2 * t)
+                                        }
+
+                                        width: notifScroll.width
+                                        height: morphCard.height
+                                        visible: opacity > 0.01 || notifStackContainer.morph > 0.001 || (depth >= 0 && depth <= 2)
+                                        enabled: !dismissing && (notifStackContainer.expanded || (depth >= 0 && depth <= 2))
+                                        z: notifStackContainer.expanded ? (100 - index) : (depth < 0 ? 60 : (50 - depth))
+
+                                        // Deck-mode targets (animate only when depth changes, e.g. wheel scroll)
+                                        property real deckY: depth < 0 ? -28 : (depth === 0 ? 0 : (depth === 1 ? 8 : (depth === 2 ? 15 : 20)))
+                                        property real deckScale: depth < 0 ? 0.88 : (depth === 0 ? 1.0 : (depth === 1 ? 0.94 : (depth === 2 ? 0.88 : 0.84)))
+                                        property real deckOpacity: depth === 0 ? 1.0 : (depth === 1 ? 0.92 : (depth === 2 ? 0.75 : 0.0))
+                                        Behavior on deckY { NumberAnimation { duration: 340; easing.type: Easing.OutQuart } }
+                                        Behavior on deckScale { NumberAnimation { duration: 340; easing.type: Easing.OutQuart } }
+                                        Behavior on deckOpacity { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+
+                                        y: deckY + (expandedY - deckY) * mm
+                                        scale: (deckScale + (1.0 - deckScale) * mm) * (0.94 + 0.06 * enterP)
+                                        opacity: (deckOpacity + (1.0 - deckOpacity) * ff) * enterP * (1.0 - dismissP)
+                                        transformOrigin: Item.Bottom
+                                        transform: Translate {
+                                            x: cardSlot.dismissP * 56
+                                            y: (1.0 - cardSlot.enterP) * 14
+                                        }
+
+                                        LockscreenNotifCard {
+                                            id: morphCard
+                                            width: parent.width
+                                            notifItem: cardSlot.modelData
+                                            externalDismiss: true
+                                            smoothContent: notifStackContainer.morph < 0.001 && !notifStackContainer.expanded
+                                            forcedHeight: (cardSlot.depth > 0 && notifStackContainer.frontH > 0)
+                                                ? notifStackContainer.frontH + (cardSlot.naturalH - notifStackContainer.frontH) * cardSlot.mm
+                                                : -1
+                                            contentOpacity: cardSlot.depth === 0 ? 1.0 : cardSlot.cf
+                                            surfaceOpacity: {
+                                                const deckS = cardSlot.depth === 0 ? 0.90 : (cardSlot.depth === 1 ? 0.70 : 0.50)
+                                                return deckS + (0.90 - deckS) * cardSlot.ff
+                                            }
+                                            clickable: !notifStackContainer.expanded && ((cardSlot.depth === 0 && notifStackContainer.hiddenCount > 0) || cardSlot.depth === 1 || cardSlot.depth === 2)
+
+                                            onDismissRequested: cardSlot.startDismiss(0, true)
+                                            onActivated: {
+                                                if (cardSlot.depth === 0) {
+                                                    notifStackContainer.expanded = true
+                                                } else {
+                                                    notifStackContainer.activeIndex = cardSlot.index
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2643,9 +3079,9 @@ Scope {
                             anchors.bottomMargin: 24
                             width: 250
                             height: 56
-                            radius: 12
-                            color: Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.82)
-                            border.color: Services.Theme.borderHighlight
+                            radius: 16
+                            color: root.glassBg
+                            border.color: root.glassBorder
                             border.width: 1
                             clip: true
                             visible: root.isDefault && root.hasPlayer && (root.isRevealed || root.isUnlockingWithGenie) && (Services.Config ? Services.Config.lockscreenShowMedia : true)
@@ -2676,9 +3112,9 @@ Scope {
                                 Rectangle {
                                     width: 38
                                     height: 38
-                                    radius: 8
-                                    color: Services.Theme.surfaceVariant
-                                    border.color: Services.Theme.border
+                                    radius: 10
+                                    color: root.tileBg
+                                    border.color: root.tileBorder
                                     border.width: 1
                                     clip: true
 
@@ -2761,9 +3197,9 @@ Scope {
 
                                     // Prev
                                     Rectangle {
-                                        width: 24; height: 24; radius: 6
-                                        color: prevCornerMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                                        scale: prevCornerMouse.pressed ? 0.88 : (prevCornerMouse.containsMouse ? 1.12 : 1.0)
+                                        width: 24; height: 24; radius: 12
+                                        color: prevCornerMouse.containsMouse ? root.tileBgHover : "transparent"
+                                        scale: prevCornerMouse.pressed ? 0.9 : 1.0
                                         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
                                         Behavior on color { ColorAnimation { duration: 180 } }
 
@@ -2783,49 +3219,18 @@ Scope {
                                         }
                                     }
 
-                                    // Play / Pause / Stop (Natural Optical Glass Lens)
+                                    // Play / Pause / Stop
                                     Rectangle {
                                         id: playCornerGlass
-                                        width: 26; height: 26; radius: 13
-                                        gradient: Gradient {
-                                            orientation: Gradient.Vertical
-                                            GradientStop {
-                                                position: 0.0
-                                                color: playCornerMouse.pressed
-                                                    ? Qt.rgba(255, 255, 255, 0.20)
-                                                    : (playCornerMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.14) : Qt.rgba(255, 255, 255, 0.08))
-                                            }
-                                            GradientStop {
-                                                position: 0.55
-                                                color: playCornerMouse.pressed
-                                                    ? Qt.rgba(255, 255, 255, 0.09)
-                                                    : (playCornerMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.05) : Qt.rgba(255, 255, 255, 0.02))
-                                            }
-                                            GradientStop {
-                                                position: 1.0
-                                                color: playCornerMouse.pressed
-                                                    ? Qt.rgba(0, 0, 0, 0.06)
-                                                    : (playCornerMouse.containsMouse ? Qt.rgba(0, 0, 0, 0.04) : Qt.rgba(0, 0, 0, 0.08))
-                                            }
-                                        }
-                                        border.width: 1
-                                        border.color: playCornerMouse.pressed
-                                            ? Qt.rgba(255, 255, 255, 0.28)
-                                            : (playCornerMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.18) : Qt.rgba(255, 255, 255, 0.09))
-                                        scale: playCornerMouse.pressed ? 0.90 : (playCornerMouse.containsMouse ? 1.08 : 1.0)
+                                        width: 28; height: 28; radius: 14
+                                        color: playCornerMouse.pressed
+                                            ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.30)
+                                            : (playCornerMouse.containsMouse
+                                                ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.24)
+                                                : Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.16))
+                                        scale: playCornerMouse.pressed ? 0.92 : 1.0
                                         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
-                                        Behavior on border.color { ColorAnimation { duration: 200 } }
-
-                                        // Soft physical contact shadow
-                                        Rectangle {
-                                            anchors.centerIn: parent
-                                            anchors.verticalCenterOffset: 1.5
-                                            width: parent.width - 2
-                                            height: parent.height - 2
-                                            radius: parent.radius
-                                            color: Qt.rgba(0, 0, 0, 0.30)
-                                            z: -1
-                                        }
+                                        Behavior on color { ColorAnimation { duration: 200 } }
 
                                         Text {
                                             id: playIconText
@@ -2833,8 +3238,8 @@ Scope {
                                             text: Services.Icons.mediaPlayPause(root.isPlaying)
                                             font.family: Services.Theme.fontSymbols
                                             font.pixelSize: 11
-                                            color: Services.Theme.textPrimary
-                                            opacity: playCornerMouse.containsMouse ? 1.0 : 0.92
+                                            color: Services.Theme.accent
+                                            opacity: 1.0
                                             scale: playMorphScale
                                             property real playMorphScale: 1.0
 
@@ -2858,9 +3263,9 @@ Scope {
 
                                     // Next
                                     Rectangle {
-                                        width: 24; height: 24; radius: 6
-                                        color: nextCornerMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                                        scale: nextCornerMouse.pressed ? 0.88 : (nextCornerMouse.containsMouse ? 1.12 : 1.0)
+                                        width: 24; height: 24; radius: 12
+                                        color: nextCornerMouse.containsMouse ? root.tileBgHover : "transparent"
+                                        scale: nextCornerMouse.pressed ? 0.9 : 1.0
                                         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
                                         Behavior on color { ColorAnimation { duration: 180 } }
 
@@ -2987,15 +3392,13 @@ Scope {
                                 return root.isRevealed ? 1.0 : 0.0
                             }
 
-                            color: root.lockscreenPwrOpen
-                                ? Qt.rgba(Services.Theme.surface.r, Services.Theme.surface.g, Services.Theme.surface.b, 0.96)
-                                : (pwrBottomMouse.containsMouse
-                                    ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.22)
-                                    : Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.82))
+                            color: (!root.lockscreenPwrOpen && pwrBottomMouse.containsMouse)
+                                ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.22)
+                                : root.glassBg
 
-                            border.color: root.lockscreenPwrOpen
-                                ? Services.Theme.borderHighlight
-                                : (pwrBottomMouse.containsMouse ? Services.Theme.danger : Services.Theme.border)
+                            border.color: (!root.lockscreenPwrOpen && pwrBottomMouse.containsMouse)
+                                ? Services.Theme.danger
+                                : root.glassBorder
                             border.width: 1
 
                             transform: Scale {
@@ -3037,8 +3440,8 @@ Scope {
                                     height: width
                                     radius: width / 2
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: sleepActionMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                                    border.color: sleepActionMouse.containsMouse ? Services.Theme.borderHighlight : "transparent"
+                                    color: sleepActionMouse.containsMouse ? root.tileBgHover : "transparent"
+                                    border.color: "transparent"
                                     border.width: 1
                                     scale: sleepActionMouse.pressed ? 0.88 : (sleepActionMouse.containsMouse ? 1.12 : 1.0)
                                     Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
@@ -3070,8 +3473,8 @@ Scope {
                                     width: 14
                                     height: 1
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: Services.Theme.border
-                                    opacity: 0.5
+                                    color: root.glassBorder
+                                    opacity: 1.0
                                 }
 
                                 // 2. Reboot Action Button
@@ -3113,8 +3516,8 @@ Scope {
                                     width: 14
                                     height: 1
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: Services.Theme.border
-                                    opacity: 0.5
+                                    color: root.glassBorder
+                                    opacity: 1.0
                                 }
 
                                 // 3. Power Off Action Button
@@ -3155,8 +3558,8 @@ Scope {
                                     width: 18
                                     height: 1
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: Services.Theme.border
-                                    opacity: 0.6
+                                    color: root.glassBorder
+                                    opacity: 1.0
                                 }
                             }
 
@@ -3257,10 +3660,10 @@ Scope {
                             scale: root.lockscreenCcOpen ? 1.0 : 0.96
                             transform: Translate {
                                 y: root.lockscreenCcOpen ? 0 : -20
-                                Behavior on y { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+                                Behavior on y { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
                             }
-                            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-                            Behavior on scale { NumberAnimation { duration: 280; easing.type: Easing.OutBack } }
+                            Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                            Behavior on scale { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
                             onRequestClose: root.lockscreenCcOpen = false
                         }
                     }

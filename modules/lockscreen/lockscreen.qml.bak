@@ -34,6 +34,7 @@ Scope {
     property bool lockscreenCcOpen: false
     property bool lockscreenPwrOpen: false
     property bool userRevealedInput: false
+    readonly property bool disablePasswordTyping: Services.Config ? Services.Config.lockscreenDisablePassword : false
 
     property bool isFaceVerified: false
     property bool isFaceContracted: false
@@ -96,6 +97,14 @@ Scope {
     readonly property bool isMinimal: lockLayout === "minimal"
     readonly property bool isDefault: !isCompact && !isMinimal
 
+    // Glass tokens, same look as Battery / Sysmon / Calendar panels
+    readonly property bool glassDark: Services.Theme ? Services.Theme.isDark : true
+    readonly property color glassBg: glassDark ? Qt.rgba(0.14, 0.14, 0.15, 0.70) : Qt.rgba(1, 1, 1, 0.72)
+    readonly property color glassBorder: glassDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+    readonly property color tileBg: glassDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)
+    readonly property color tileBgHover: glassDark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0, 0, 0, 0.09)
+    readonly property color tileBorder: glassDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.07)
+
     function numberToWords(num) {
         const ones = ["ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN", "NINETEEN"];
         const tens = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY"];
@@ -125,14 +134,6 @@ Scope {
     }
 
     Timer {
-        id: lockMprisTimer
-        interval: 500
-        running: root.isLocked && root.isPlaying
-        repeat: true
-        onTriggered: root.player?.positionChanged?.()
-    }
-
-    Timer {
         id: sessionLockCommitTimer
         interval: 400 // pre-warm: 160ms buffer after bar absorb (240ms) before compositor switch
         repeat: false
@@ -144,7 +145,7 @@ Scope {
             root.isLocked = true
             sessionLock.locked = true
             root.isRevealed = true
-            if (typeof pwTextInput !== "undefined" && pwTextInput) {
+            if (!root.disablePasswordTyping && typeof pwTextInput !== "undefined" && pwTextInput) {
                 pwTextInput.forceActiveFocus()
             }
         }
@@ -156,7 +157,7 @@ Scope {
             deviceLockedPeekStartTimer.restart()
             lockTopBarEjectAnim.restart()
             lockGenieAnim.restart()
-            if (typeof pwTextInput !== "undefined" && pwTextInput) {
+            if (!root.disablePasswordTyping && typeof pwTextInput !== "undefined" && pwTextInput) {
                 pwTextInput.forceActiveFocus()
             }
         } else {
@@ -583,6 +584,20 @@ Scope {
         dateStr = Qt.formatDateTime(now, "dddd, MMMM d")
     }
 
+    function handleNoPasswordAction() {
+        if ((Services.FaceId && Services.FaceId.status === "success") || root.isFaceVerified) {
+            root.unlockSuccess()
+            return
+        }
+        if (Services.FaceId && Services.FaceId.isEnabled && Services.FaceId.isEnrolled) {
+            if (!Services.FaceId.isScanning) {
+                root.triggerFaceIdScan()
+            }
+            return
+        }
+        root.unlockSuccess()
+    }
+
     function authenticate() {
         if (isAuthenticating) return
         const pw = passwordInput.trim()
@@ -786,12 +801,21 @@ Scope {
                             event.accepted = true
                             return
                         }
+                        if (root.disablePasswordTyping) {
+                            event.accepted = true
+                            return
+                        }
                         root.passwordInput = ""
                         root.userRevealedInput = false
                         if (typeof pwTextInput !== "undefined" && pwTextInput) pwTextInput.text = ""
                         root.triggerShake("Password required")
                         event.accepted = true
                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        if (root.disablePasswordTyping) {
+                            root.handleNoPasswordAction()
+                            event.accepted = true
+                            return
+                        }
                         if (typeof pwTextInput !== "undefined" && pwTextInput) root.passwordInput = pwTextInput.text
                         if (root.passwordInput.length === 0) {
                             if ((Services.FaceId && Services.FaceId.status === "success") || root.isFaceVerified) {
@@ -811,7 +835,12 @@ Scope {
                         }
                         root.authenticate()
                         event.accepted = true
-                    } else if (event.key === Qt.Key_Space && (!pwTextInput || pwTextInput.text.length === 0)) {
+                    } else if (event.key === Qt.Key_Space && (root.disablePasswordTyping || !pwTextInput || pwTextInput.text.length === 0)) {
+                        if (root.disablePasswordTyping) {
+                            root.handleNoPasswordAction()
+                            event.accepted = true
+                            return
+                        }
                         if ((Services.FaceId && Services.FaceId.status === "success") || root.isFaceVerified) {
                             root.unlockSuccess()
                             event.accepted = true
@@ -830,6 +859,10 @@ Scope {
                         root.capsLockOn = !root.capsLockOn
                         event.accepted = true
                     } else {
+                        if (root.disablePasswordTyping) {
+                            event.accepted = true
+                            return
+                        }
                         // Intelligent CapsLock auto-detection heuristic based on typed character casing vs Shift key
                         if (event.text && event.text.length === 1) {
                             const c = event.text
@@ -895,7 +928,7 @@ Scope {
                     MultiEffect {
                         anchors.fill: parent
                         source: bgImage
-                        blurEnabled: (Services.Config && Services.Config.lockscreenBlur) || false
+                        blurEnabled: ((Services.Config && Services.Config.lockscreenBlur) || false) && (Services.Performance ? Services.Performance.blurEnabled : true)
                         blur: (Services.Config ? Services.Config.lockscreenBlurRadius : 0.40)
                         blurMax: 32
                         opacity: {
@@ -908,7 +941,7 @@ Scope {
                             // Behavior would cause trailing, making opacity lag behind barP at compositor switch.
                             return Math.min(1.0, Math.max(0.0, (0.82 - barP) / 0.82))
                         }
-                        visible: ((Services.Config && Services.Config.lockscreenBlur && (Services.Config.lockscreenBlurRadius > 0)) || false) && (opacity > 0.001)
+                        visible: ((Services.Config && Services.Config.lockscreenBlur && (Services.Config.lockscreenBlurRadius > 0)) || false) && (Services.Performance ? Services.Performance.blurEnabled : true) && (opacity > 0.001)
                     }
 
                     // Smooth Dark Dim / Vignette Overlay — phase-synced to barIslandProgress
@@ -1441,8 +1474,9 @@ Scope {
                                     Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
                                     SequentialAnimation {
-                                        running: Services.Power.isLow
+                                        running: root.isLocked && Services.Power.isLow
                                         loops: Animation.Infinite
+                                        onRunningChanged: if (!running) batIconText.opacity = 1.0
                                         NumberAnimation { target: batIconText; property: "opacity"; to: 0.2; duration: 500; easing.type: Easing.InOutQuad }
                                         NumberAnimation { target: batIconText; property: "opacity"; to: 1.0; duration: 500; easing.type: Easing.InOutQuad }
                                     }
@@ -1553,6 +1587,10 @@ Scope {
                     anchors.fill: parent
                     enabled: !root.lockscreenCcOpen
                     onClicked: {
+                        if (root.disablePasswordTyping) {
+                            root.handleNoPasswordAction()
+                            return
+                        }
                         root.userRevealedInput = true
                         pwTextInput.forceActiveFocus()
                     }
@@ -1646,20 +1684,70 @@ Scope {
                                 styleColor: Services.Theme.overlayDim
                             }
 
-                            // Style 1: Hero Clock (crisp macOS-inspired typography)
-                            Text {
+                            // Style 1: Hero Clock with a restrained Liquid Glass finish.
+                            // Keep the original glyph rendering underneath; only add a smooth,
+                            // opaque cool-white reflection masked to the same text shape.
+                            Item {
+                                id: heroClockGlass
                                 visible: topClockColumn.clockStyle === "hero"
                                 Layout.alignment: Qt.AlignHCenter
-                                horizontalAlignment: Text.AlignHCenter
-                                text: root.timeStr
-                                color: Services.Theme.white
-                                font.pixelSize: 98
-                                font.weight: Font.Bold
-                                font.letterSpacing: -1.0
-                                font.family: Services.Theme.fontDisplay
-                                // Keep the original sharp text rendering; no shader blur or glow.
-                                style: Text.Outline
-                                styleColor: Services.Theme.overlayDim
+                                implicitWidth: heroClockBase.implicitWidth
+                                implicitHeight: heroClockBase.implicitHeight
+
+                                Text {
+                                    id: heroClockBase
+                                    text: root.timeStr
+                                    color: Services.Theme.white
+                                    font.pixelSize: 98
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: -1.0
+                                    font.family: Services.Theme.fontDisplay
+                                    style: Text.Outline
+                                    styleColor: Services.Theme.overlayDim
+                                }
+
+                                // The mask must keep its own texture but stay out of the final scene.
+                                Text {
+                                    id: heroClockGlassMask
+                                    anchors.fill: heroClockBase
+                                    text: root.timeStr
+                                    color: "white"
+                                    font.pixelSize: heroClockBase.font.pixelSize
+                                    font.weight: heroClockBase.font.weight
+                                    font.letterSpacing: heroClockBase.font.letterSpacing
+                                    font.family: heroClockBase.font.family
+                                    visible: false
+                                    layer.enabled: true
+                                    layer.smooth: true
+                                }
+
+                                // One continuous, low-contrast reflection. Avoid multiple bright bands,
+                                // which made the previous version look striped and translucent.
+                                Rectangle {
+                                    id: heroClockGlassGradient
+                                    anchors.fill: parent
+                                    visible: false
+                                    layer.enabled: true
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.00; color: "#FFFFFF" }
+                                        GradientStop { position: 0.18; color: "#F9FBFF" }
+                                        GradientStop { position: 0.58; color: "#EDF4FF" }
+                                        GradientStop { position: 1.00; color: "#DCE9FA" }
+                                    }
+                                }
+
+                                MultiEffect {
+                                    anchors.fill: parent
+                                    visible: Services.Performance ? Services.Performance.reflectionEnabled : true
+                                    source: heroClockGlassGradient
+                                    maskEnabled: true
+                                    maskSource: heroClockGlassMask
+                                    maskThresholdMin: 0.0
+                                    maskThresholdMax: 1.0
+                                    maskSpreadAtMax: 0.15
+                                    autoPaddingEnabled: false
+                                    opacity: 0.48
+                                }
                             }
 
                             // Style 2: Modern Stacked Clock (Bold Hour on top, Clean Minute below)
@@ -1969,7 +2057,17 @@ Scope {
                             readonly property string avatarShape: Services.Config ? Services.Config.lockscreenAvatarShape : "squircle"
                             readonly property bool showAvatarRing: Services.Config ? Services.Config.lockscreenAvatarRing : false
                             readonly property string inputStyle: root.isMinimal ? "underline" : (Services.Config ? Services.Config.lockscreenInputStyle : "pill")
-                            readonly property bool showPasswordBox: root.userRevealedInput || (root.passwordInput.length > 0) || root.isError || root.isAuthenticating || root.isCompact
+                            readonly property bool showPasswordBox: !root.disablePasswordTyping && (root.userRevealedInput || (root.passwordInput.length > 0) || root.isError || root.isAuthenticating || root.isCompact)
+                            // Keep the idle field compact. Only grow it when the masked text
+                            // reaches the usable width, and cap the expansion at 5%.
+                            readonly property real normalInputWidth: inputStyle === "underline" ? 180 : 190
+                            readonly property real maxInputStretch: normalInputWidth * 0.05
+                            readonly property real inputTextAvailableWidth: normalInputWidth - ((!root.isCompact && inputStyle === "underline") ? 36 : 42)
+                            readonly property real typedInputStretch: pwTextInput.contentWidth > inputTextAvailableWidth
+                                ? Math.min(pwTextInput.contentWidth - inputTextAvailableWidth + 2, maxInputStretch)
+                                : 0
+                            // Offset the text area back toward the capsule's true center, accounting for the leading lock icon.
+                            readonly property real inputTextCenterOffset: (!root.isCompact && inputStyle === "underline") ? 12 : 15
 
                             // Avatar size (px) - everything else (ring, container, radii, fallback letter) derives from this
                             readonly property int avatarSize: 64
@@ -2053,7 +2151,7 @@ Scope {
 
                             // Modern PIN Dots Indicator Bar
                             RowLayout {
-                                visible: !root.isCompact && centerAuthCard.inputStyle === "dots"
+                                visible: !root.disablePasswordTyping && !root.isCompact && centerAuthCard.inputStyle === "dots"
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 y: 2
                                 spacing: 10
@@ -2083,24 +2181,25 @@ Scope {
                                 id: inputContainer
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 y: 20
-                                width: root.isCompact ? (parent.width - 40) : ((centerAuthCard.inputStyle === "underline") ? 240 : 250)
-                                height: (centerAuthCard.inputStyle === "box") ? 42 : 38
+                                width: root.isCompact
+                                    ? (parent.width - 40)
+                                    : (centerAuthCard.normalInputWidth + centerAuthCard.typedInputStretch)
+                                height: (centerAuthCard.inputStyle === "box") ? 38 : 34
                                 radius: {
-                                    if (centerAuthCard.inputStyle === "pill" || root.isCompact) return 19
+                                    if (centerAuthCard.inputStyle === "pill" || root.isCompact) return 17
                                     if (centerAuthCard.inputStyle === "box") return 8
                                     return 0
                                 }
+                                // Prevent text, cursor, or child effects from painting outside the field.
+                                clip: true
                                 color: {
                                     if (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots")) return "transparent"
-                                    if (!root.isCompact && centerAuthCard.inputStyle === "box") return Services.Theme.bgElevated
-                                    return pwTextInput.activeFocus
-                                        ? Qt.rgba(Services.Theme.surfaceVariant.r, Services.Theme.surfaceVariant.g, Services.Theme.surfaceVariant.b, 0.85)
-                                        : Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.65)
+                                    return pwTextInput.activeFocus ? root.glassBg : Qt.rgba(root.glassBg.r, root.glassBg.g, root.glassBg.b, root.glassBg.a * 0.8)
                                 }
                                 border.color: (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots"))
                                     ? "transparent"
-                                    : (root.isError ? Services.Theme.danger : (pwTextInput.activeFocus ? Services.Theme.accent : Services.Theme.border))
-                                border.width: (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots")) ? 0 : 1.5
+                                    : (root.isError ? Services.Theme.danger : (pwTextInput.activeFocus ? Services.Theme.accent : root.glassBorder))
+                                border.width: (!root.isCompact && (centerAuthCard.inputStyle === "underline" || centerAuthCard.inputStyle === "dots")) ? 0 : (pwTextInput.activeFocus || root.isError ? 1.5 : 1)
 
                                 visible: opacity > 0.01
                                 opacity: centerAuthCard.showPasswordBox ? 1.0 : 0.0
@@ -2109,6 +2208,7 @@ Scope {
 
                                 Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                 Behavior on scale { NumberAnimation { duration: 280; easing.type: Easing.OutBack; easing.overshoot: 1.15 } }
+                                Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                                 Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                 Behavior on border.color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
@@ -2133,6 +2233,7 @@ Scope {
                                     // Leading Lock / State Icon
                                     Item {
                                         id: lockIconBox
+                                        z: 1
                                         Layout.preferredWidth: 18
                                         Layout.preferredHeight: 18
                                         implicitWidth: 18
@@ -2214,16 +2315,19 @@ Scope {
                                         TextInput {
                                             id: pwTextInput
                                             anchors.fill: parent
+                                            anchors.leftMargin: -centerAuthCard.inputTextCenterOffset
+                                            anchors.rightMargin: centerAuthCard.inputTextCenterOffset
                                             echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
                                             passwordCharacter: "•"
                                             color: Services.Theme.textPrimary
-                                            font.pixelSize: Services.Theme.fontSizeMd
+                                            font.pixelSize: Math.max(12, Services.Theme.fontSizeMd - 2)
                                             font.family: Services.Theme.fontMono
+                                            horizontalAlignment: TextInput.AlignHCenter
                                             verticalAlignment: TextInput.AlignVCenter
                                             clip: true
                                             focus: false
                                             cursorVisible: activeFocus
-                                            enabled: !root.isAuthenticating
+                                            enabled: !root.isAuthenticating && !root.disablePasswordTyping
 
                                             onAccepted: {
                                                 root.passwordInput = text
@@ -2255,8 +2359,11 @@ Scope {
 
                                         // Placeholder prompt
                                         Text {
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.fill: parent
+                                            anchors.leftMargin: -centerAuthCard.inputTextCenterOffset
+                                            anchors.rightMargin: centerAuthCard.inputTextCenterOffset
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
                                             text: {
                                                 if (root.isAuthenticating) return "Authenticating..."
                                                 if ((Services.FaceId && Services.FaceId.status === "success") || root.isFaceVerified) {
@@ -2359,8 +2466,8 @@ Scope {
                             Item {
                                 id: authPrompt
                                 visible: opacity > 0.01
-                                opacity: (!centerAuthCard.showPasswordBox && !root.isCompact) ? 0.85 : 0.0
-                                scale: (!centerAuthCard.showPasswordBox && !root.isCompact) ? 1.0 : 0.82
+                                opacity: (!centerAuthCard.showPasswordBox && (!root.isCompact || root.disablePasswordTyping)) ? 0.85 : 0.0
+                                scale: (!centerAuthCard.showPasswordBox && (!root.isCompact || root.disablePasswordTyping)) ? 1.0 : 0.82
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 y: usernameText.visible ? 175 : 164
                                 width: promptLabel.implicitWidth + 20
@@ -2380,9 +2487,9 @@ Scope {
                                             if (Services.FaceId.status === "detected") return "Verifying Face..."
                                             if (Services.FaceId.status === "scanning") return "Looking for Face..."
                                             if (Services.FaceId.status === "timeout") return "Face not matched (Click to retry)"
-                                            return "Face ID or Enter Password"
+                                            return root.disablePasswordTyping ? "Face ID to unlock" : "Face ID or Enter Password"
                                         }
-                                        return "Touch ID or Enter Password"
+                                        return root.disablePasswordTyping ? "Click or Press Enter to unlock" : "Touch ID or Enter Password"
                                     }
                                     color: (Services.FaceId && (Services.FaceId.status === "success" || root.isFaceVerified)) ? Services.Theme.success : Services.Theme.textSecondary
                                     font.pixelSize: 11
@@ -2406,6 +2513,10 @@ Scope {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
+                                        if (root.disablePasswordTyping) {
+                                            root.handleNoPasswordAction()
+                                            return
+                                        }
                                         if ((Services.FaceId && Services.FaceId.status === "success") || root.isFaceVerified) {
                                             root.unlockSuccess()
                                             return
@@ -2537,9 +2648,9 @@ Scope {
                             anchors.bottomMargin: 24
                             width: 250
                             height: 56
-                            radius: 12
-                            color: Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.82)
-                            border.color: Services.Theme.borderHighlight
+                            radius: 16
+                            color: root.glassBg
+                            border.color: root.glassBorder
                             border.width: 1
                             clip: true
                             visible: root.isDefault && root.hasPlayer && (root.isRevealed || root.isUnlockingWithGenie) && (Services.Config ? Services.Config.lockscreenShowMedia : true)
@@ -2570,9 +2681,9 @@ Scope {
                                 Rectangle {
                                     width: 38
                                     height: 38
-                                    radius: 8
-                                    color: Services.Theme.surfaceVariant
-                                    border.color: Services.Theme.border
+                                    radius: 10
+                                    color: root.tileBg
+                                    border.color: root.tileBorder
                                     border.width: 1
                                     clip: true
 
@@ -2618,8 +2729,9 @@ Scope {
                                             property real overflow: Math.max(0, implicitWidth - marqueeBox.width)
 
                                             SequentialAnimation on x {
-                                                running: marqueeTitle.overflow > 0 && root.isPlaying
+                                                running: root.isLocked && marqueeTitle.overflow > 0 && root.isPlaying
                                                 loops: Animation.Infinite
+                                                onRunningChanged: if (!running) marqueeTitle.x = 0
                                                 PauseAnimation { duration: 1600 }
                                                 NumberAnimation {
                                                     from: 0
@@ -2654,9 +2766,9 @@ Scope {
 
                                     // Prev
                                     Rectangle {
-                                        width: 24; height: 24; radius: 6
-                                        color: prevCornerMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                                        scale: prevCornerMouse.pressed ? 0.88 : (prevCornerMouse.containsMouse ? 1.12 : 1.0)
+                                        width: 24; height: 24; radius: 12
+                                        color: prevCornerMouse.containsMouse ? root.tileBgHover : "transparent"
+                                        scale: prevCornerMouse.pressed ? 0.9 : 1.0
                                         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
                                         Behavior on color { ColorAnimation { duration: 180 } }
 
@@ -2676,49 +2788,18 @@ Scope {
                                         }
                                     }
 
-                                    // Play / Pause / Stop (Natural Optical Glass Lens)
+                                    // Play / Pause / Stop
                                     Rectangle {
                                         id: playCornerGlass
-                                        width: 26; height: 26; radius: 13
-                                        gradient: Gradient {
-                                            orientation: Gradient.Vertical
-                                            GradientStop {
-                                                position: 0.0
-                                                color: playCornerMouse.pressed
-                                                    ? Qt.rgba(255, 255, 255, 0.20)
-                                                    : (playCornerMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.14) : Qt.rgba(255, 255, 255, 0.08))
-                                            }
-                                            GradientStop {
-                                                position: 0.55
-                                                color: playCornerMouse.pressed
-                                                    ? Qt.rgba(255, 255, 255, 0.09)
-                                                    : (playCornerMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.05) : Qt.rgba(255, 255, 255, 0.02))
-                                            }
-                                            GradientStop {
-                                                position: 1.0
-                                                color: playCornerMouse.pressed
-                                                    ? Qt.rgba(0, 0, 0, 0.06)
-                                                    : (playCornerMouse.containsMouse ? Qt.rgba(0, 0, 0, 0.04) : Qt.rgba(0, 0, 0, 0.08))
-                                            }
-                                        }
-                                        border.width: 1
-                                        border.color: playCornerMouse.pressed
-                                            ? Qt.rgba(255, 255, 255, 0.28)
-                                            : (playCornerMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.18) : Qt.rgba(255, 255, 255, 0.09))
-                                        scale: playCornerMouse.pressed ? 0.90 : (playCornerMouse.containsMouse ? 1.08 : 1.0)
+                                        width: 28; height: 28; radius: 14
+                                        color: playCornerMouse.pressed
+                                            ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.30)
+                                            : (playCornerMouse.containsMouse
+                                                ? Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.24)
+                                                : Qt.rgba(Services.Theme.accent.r, Services.Theme.accent.g, Services.Theme.accent.b, 0.16))
+                                        scale: playCornerMouse.pressed ? 0.92 : 1.0
                                         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
-                                        Behavior on border.color { ColorAnimation { duration: 200 } }
-
-                                        // Soft physical contact shadow
-                                        Rectangle {
-                                            anchors.centerIn: parent
-                                            anchors.verticalCenterOffset: 1.5
-                                            width: parent.width - 2
-                                            height: parent.height - 2
-                                            radius: parent.radius
-                                            color: Qt.rgba(0, 0, 0, 0.30)
-                                            z: -1
-                                        }
+                                        Behavior on color { ColorAnimation { duration: 200 } }
 
                                         Text {
                                             id: playIconText
@@ -2726,8 +2807,8 @@ Scope {
                                             text: Services.Icons.mediaPlayPause(root.isPlaying)
                                             font.family: Services.Theme.fontSymbols
                                             font.pixelSize: 11
-                                            color: Services.Theme.textPrimary
-                                            opacity: playCornerMouse.containsMouse ? 1.0 : 0.92
+                                            color: Services.Theme.accent
+                                            opacity: 1.0
                                             scale: playMorphScale
                                             property real playMorphScale: 1.0
 
@@ -2751,9 +2832,9 @@ Scope {
 
                                     // Next
                                     Rectangle {
-                                        width: 24; height: 24; radius: 6
-                                        color: nextCornerMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                                        scale: nextCornerMouse.pressed ? 0.88 : (nextCornerMouse.containsMouse ? 1.12 : 1.0)
+                                        width: 24; height: 24; radius: 12
+                                        color: nextCornerMouse.containsMouse ? root.tileBgHover : "transparent"
+                                        scale: nextCornerMouse.pressed ? 0.9 : 1.0
                                         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
                                         Behavior on color { ColorAnimation { duration: 180 } }
 
@@ -2880,15 +2961,13 @@ Scope {
                                 return root.isRevealed ? 1.0 : 0.0
                             }
 
-                            color: root.lockscreenPwrOpen
-                                ? Qt.rgba(Services.Theme.surface.r, Services.Theme.surface.g, Services.Theme.surface.b, 0.96)
-                                : (pwrBottomMouse.containsMouse
-                                    ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.22)
-                                    : Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.82))
+                            color: (!root.lockscreenPwrOpen && pwrBottomMouse.containsMouse)
+                                ? Qt.rgba(Services.Theme.danger.r, Services.Theme.danger.g, Services.Theme.danger.b, 0.22)
+                                : root.glassBg
 
-                            border.color: root.lockscreenPwrOpen
-                                ? Services.Theme.borderHighlight
-                                : (pwrBottomMouse.containsMouse ? Services.Theme.danger : Services.Theme.border)
+                            border.color: (!root.lockscreenPwrOpen && pwrBottomMouse.containsMouse)
+                                ? Services.Theme.danger
+                                : root.glassBorder
                             border.width: 1
 
                             transform: Scale {
@@ -2930,8 +3009,8 @@ Scope {
                                     height: width
                                     radius: width / 2
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: sleepActionMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                                    border.color: sleepActionMouse.containsMouse ? Services.Theme.borderHighlight : "transparent"
+                                    color: sleepActionMouse.containsMouse ? root.tileBgHover : "transparent"
+                                    border.color: "transparent"
                                     border.width: 1
                                     scale: sleepActionMouse.pressed ? 0.88 : (sleepActionMouse.containsMouse ? 1.12 : 1.0)
                                     Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
@@ -2963,8 +3042,8 @@ Scope {
                                     width: 14
                                     height: 1
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: Services.Theme.border
-                                    opacity: 0.5
+                                    color: root.glassBorder
+                                    opacity: 1.0
                                 }
 
                                 // 2. Reboot Action Button
@@ -3006,8 +3085,8 @@ Scope {
                                     width: 14
                                     height: 1
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: Services.Theme.border
-                                    opacity: 0.5
+                                    color: root.glassBorder
+                                    opacity: 1.0
                                 }
 
                                 // 3. Power Off Action Button
@@ -3048,8 +3127,8 @@ Scope {
                                     width: 18
                                     height: 1
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    color: Services.Theme.border
-                                    opacity: 0.6
+                                    color: root.glassBorder
+                                    opacity: 1.0
                                 }
                             }
 

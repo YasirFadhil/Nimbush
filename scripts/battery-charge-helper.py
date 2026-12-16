@@ -8,6 +8,7 @@ import sys
 import os
 import glob
 import json
+import shutil
 import subprocess
 
 BAT_DIR = "/sys/class/power_supply/BAT0"
@@ -86,20 +87,43 @@ def set_mode(mode):
     except Exception as e:
         return False, str(e)
 
-    # 2. Try sudo -n tee (works if sudoers has NOPASSWD for tee or script)
+    # 2. Try sudo -n tee (discover NOPASSWD tee paths from sudo -n -l, then system paths)
+    tee_candidates = []
     try:
-        proc = subprocess.run(
-            ["sudo", "-n", "tee", BEHAVIOUR_FILE],
-            input=(mode + "\n").encode(),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            timeout=3
-        )
-        if proc.returncode == 0:
-            return True, "sudo write succeeded"
-        err_msg = proc.stderr.decode().strip()
-    except Exception as e:
-        err_msg = str(e)
+        l_res = subprocess.run(["sudo", "-n", "-l"], capture_output=True, text=True, timeout=2)
+        if l_res.returncode == 0:
+            for line in l_res.stdout.splitlines():
+                for raw in line.split(","):
+                    word = raw.strip().split()[-1] if raw.strip() else ""
+                    if word.endswith("/tee") and os.path.exists(word) and word not in tee_candidates:
+                        tee_candidates.append(word)
+    except Exception:
+        pass
+    for p in ["/run/current-system/sw/bin/tee", shutil.which("tee") or ""]:
+        if p and os.path.exists(p) and p not in tee_candidates:
+            tee_candidates.append(p)
+        if p and os.path.islink(p):
+            rp = os.path.realpath(p)
+            if rp not in tee_candidates:
+                tee_candidates.append(rp)
+    if "tee" not in tee_candidates:
+        tee_candidates.append("tee")
+
+    err_msg = ""
+    for tee_bin in tee_candidates:
+        try:
+            proc = subprocess.run(
+                ["sudo", "-n", tee_bin, BEHAVIOUR_FILE],
+                input=(mode + "\n").encode(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=3
+            )
+            if proc.returncode == 0:
+                return True, "sudo write succeeded"
+            err_msg = proc.stderr.decode().strip()
+        except Exception as e:
+            err_msg = str(e)
 
     # 3. Try pkexec tee with standard bash shell
     try:
@@ -111,7 +135,7 @@ def set_mode(mode):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             env=env,
-            timeout=4
+            timeout=30
         )
         if proc.returncode == 0:
             return True, "pkexec write succeeded"

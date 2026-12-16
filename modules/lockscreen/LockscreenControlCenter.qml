@@ -8,13 +8,21 @@ import "../../services" as Services
 Rectangle {
     id: root
 
-    width: 340
+    width: 356
     implicitHeight: mainCol.implicitHeight + 32
-    radius: Services.Theme.radiusLg
-    color: Qt.rgba(Services.Theme.surface.r, Services.Theme.surface.g, Services.Theme.surface.b, 0.95)
-    border.color: Services.Theme.borderHighlight
+    radius: 20
+    color: glassBg
+    border.color: glassBorder
     border.width: 1
     clip: true
+
+    // Glass tokens matching ControlCenter / Battery / Sysmon / Calendar
+    readonly property bool glassDark: Services.Theme.isDark
+    readonly property color glassBg: glassDark ? Qt.rgba(0.14, 0.14, 0.15, 0.70) : Qt.rgba(1, 1, 1, 0.72)
+    readonly property color glassBorder: glassDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+    readonly property color tileBg: glassDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
+    readonly property color tileBgHover: glassDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)
+    readonly property color tileBorder: glassDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.07)
 
     signal requestClose()
 
@@ -40,16 +48,14 @@ Rectangle {
 
         Layout.fillWidth: true
         implicitHeight: 38
-        radius: Services.Theme.radiusMd
-        color: sliderMouse.containsMouse ? Services.Theme.bgHover : Services.Theme.surfaceVariant
-        border.color: sliderMouse.containsMouse ? Services.Theme.borderHighlight : Services.Theme.border
+        radius: 12
+        color: sliderMouse.containsMouse ? root.tileBgHover : root.tileBg
+        border.color: root.tileBorder
         border.width: 1
         clip: true
 
-        Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
-        Behavior on border.color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
-        // Active track fill
         Rectangle {
             id: fillBar
             height: parent.height
@@ -57,7 +63,7 @@ Rectangle {
             color: sliderMouse.containsMouse ? Qt.lighter(Services.Theme.accent, 1.08) : Services.Theme.accent
             width: Math.max(38, Math.min(parent.width, sliderRoot.value * parent.width))
             Behavior on width { NumberAnimation { duration: 80 } }
-            Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
         }
 
         RowLayout {
@@ -71,8 +77,8 @@ Rectangle {
                 id: sliderIconBox
                 property string icon: sliderRoot.icon
                 property string oldIcon: ""
-                property color iconColor: (fillBar.width > (sliderIconBox.x + sliderContentRow.x + sliderIconBox.width / 2)) ? Services.Theme.bgDeep : Services.Theme.textPrimary
-                Behavior on iconColor { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                property color iconColor: (fillBar.width > (sliderIconBox.x + sliderContentRow.x + sliderIconBox.width / 2)) ? Services.Theme.bgOnAccent : Services.Theme.textPrimary
+                Behavior on iconColor { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
                 implicitWidth: mainIconText.implicitWidth
                 implicitHeight: mainIconText.implicitHeight
@@ -122,10 +128,11 @@ Rectangle {
             Text {
                 id: percentText
                 text: Math.round(sliderRoot.value * 100) + "%"
+                font.family: Services.Theme.fontMono
                 font.pixelSize: 11
                 font.bold: true
-                color: (fillBar.width > (percentText.x + sliderContentRow.x + percentText.width / 2)) ? Services.Theme.bgDeep : Services.Theme.textPrimary
-                Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                color: (fillBar.width > (percentText.x + sliderContentRow.x + percentText.width / 2)) ? Services.Theme.bgOnAccent : Services.Theme.textPrimary
+                Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
             }
         }
 
@@ -144,21 +151,20 @@ Rectangle {
     component ControlCard: Rectangle {
         default property alias content: inner.data
         Layout.fillWidth: true
-        radius: Services.Theme.radiusMd
-        color: Services.Theme.surfaceVariant
-        border.color: Services.Theme.border
+        radius: Services.Theme.radiusLg
+        color: root.tileBg
+        border.color: root.tileBorder
         border.width: 1
-        implicitHeight: inner.implicitHeight + 20
+        implicitHeight: inner.implicitHeight + 24
 
         ColumnLayout {
             id: inner
             anchors.fill: parent
-            anchors.margins: 10
+            anchors.margins: 12
             spacing: 8
         }
     }
 
-    // Consume clicks on the control center card so it doesn't close on click
     MouseArea {
         anchors.fill: parent
         onClicked: {}
@@ -171,10 +177,10 @@ Rectangle {
             left: parent.left
             right: parent.right
         }
-        anchors.margins: 14
+        anchors.margins: 16
         spacing: 12
 
-        // ── Header Bar: Title, Battery Info & Close Button ──────────────────
+        // ── Header Bar: Title, Battery Badge & Close ────────────────────────
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -183,53 +189,51 @@ Rectangle {
                 text: "Control Center"
                 color: Services.Theme.textPrimary
                 font.bold: true
-                font.pixelSize: 14
+                font.pixelSize: 15
+                Layout.fillWidth: true
             }
 
-            Item { Layout.fillWidth: true }
-
-            // Battery Info Badge
+            // Battery Info Badge (matching real ControlCenter)
             Rectangle {
                 implicitHeight: 24
-                implicitWidth: headerBatLayout.implicitWidth + 14
+                implicitWidth: 58
                 radius: 12
-                color: Services.Theme.surfaceVariant
+                color: root.tileBg
                 border.color: Services.Theme.border
                 border.width: 1
 
                 RowLayout {
-                    id: headerBatLayout
                     anchors.centerIn: parent
                     spacing: 4
 
                     Text {
                         text: Services.Icons.powerIcon(Services.Power.charging, Services.Power.percentage * 100)
                         font.family: Services.Theme.fontSymbols
-                        font.pixelSize: 11
-                        color: Services.Power.charging ? Services.Theme.success : (Services.Power.isLow ? Services.Theme.danger : (Services.Power.isWarning ? Services.Theme.warning : Services.Theme.accent))
+                        font.pixelSize: 12
+                        color: Services.Power.charging ? Services.Theme.success : (Services.Power.isLow ? Services.Theme.danger : (Services.Power.isWarning ? Services.Theme.warning : (Services.PowerProfile.saverEnabled ? "#f59e0b" : Services.Theme.textPrimary)))
                     }
                     Text {
                         text: Math.round((Services.Power.percentage || 0) * 100) + "%"
+                        font.family: Services.Theme.fontMono
                         font.pixelSize: 10
                         font.bold: true
-                        color: Services.Power.isLow ? Services.Theme.danger : (Services.Power.isWarning ? Services.Theme.warning : Services.Theme.textSecondary)
+                        color: Services.Power.isLow ? Services.Theme.danger : (Services.Power.isWarning ? Services.Theme.warning : (Services.PowerProfile.saverEnabled ? "#f59e0b" : Services.Theme.textSecondary))
                     }
                 }
             }
 
-
-            // Close Button (✕)
+            // Close Button
             Rectangle {
-                width: 24; height: 24; radius: 12
-                color: closeMouse.containsMouse ? Services.Theme.bgHover : "transparent"
-                Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                width: 26; height: 26; radius: 13
+                color: closeMouse.containsMouse ? root.tileBgHover : "transparent"
+                Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
                 Text {
                     anchors.centerIn: parent
                     text: Services.Icons.close
                     font.family: Services.Theme.fontSymbols
                     font.pixelSize: 11
-                    color: closeMouse.containsMouse ? Services.Theme.danger : Services.Theme.textSecondary
+                    color: closeMouse.containsMouse ? Services.Theme.textPrimary : Services.Theme.textTertiary
                 }
 
                 MouseArea {
@@ -242,51 +246,57 @@ Rectangle {
             }
         }
 
-        // ── Morphing Quick Tiles Row (Wi-Fi, Bluetooth & Power) ─────────────
-        RowLayout {
+        // ── Morphing Control Tiles Row (matching ControlCenter.qml) ─────────
+        Item {
             id: morphingTilesRow
             Layout.fillWidth: true
-            spacing: (root.wifiExpanded || root.btExpanded) ? 0 : 8
-            Behavior on spacing { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+            Layout.preferredHeight: (root.wifiExpanded || root.btExpanded) ? 260 : 72
+            Layout.minimumHeight: 72
+            Layout.maximumHeight: 260
+            implicitHeight: 72
+            clip: false
+            Behavior on Layout.preferredHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
-            // ── Wi-Fi Card with Full Interactive Expander ───────────────────
+            // ── Wi-Fi Tile ──────────────────────────────────────────────────
             Rectangle {
                 id: wifiTile
-                Layout.fillWidth: !root.btExpanded
-                Layout.preferredWidth: root.btExpanded ? 0 : (root.wifiExpanded ? 312 : 152)
-                Layout.preferredHeight: root.wifiExpanded ? 240 : 70
-                radius: Services.Theme.radiusMd
-                color: Services.Wifi.enabled ? Services.Theme.accent : Services.Theme.surfaceVariant
-                border.color: Services.Wifi.enabled ? Services.Theme.accent : Services.Theme.border
+                x: 0
+                y: 0
+                width: root.btExpanded ? 0 : (root.wifiExpanded ? parent.width : (parent.width - 10) / 2)
+                height: parent.height
+                enabled: !root.btExpanded
+                radius: Services.Theme.radiusLg
+                readonly property bool active: Services.Wifi.enabled
+                color: active ? Qt.alpha(Services.Theme.accent, 0.2) : root.tileBg
+                border.color: active ? Qt.alpha(Services.Theme.accent, 0.4) : root.tileBorder
                 border.width: 1
                 clip: true
 
-                visible: opacity > 0.01
                 opacity: root.btExpanded ? 0 : 1
 
-                Behavior on Layout.preferredWidth { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
-                Behavior on Layout.preferredHeight { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 10
-                    spacing: 8
+                    spacing: 10
 
-                    // Header Row
+                    // Header Bar
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        // Wi-Fi Circular Toggle Button
+                        // Left Icon Circle
                         Rectangle {
-                            width: 34; height: 34; radius: 17
-                            color: wifiIconMouse.containsMouse 
-                                   ? (Services.Wifi.enabled ? Qt.rgba(0,0,0,0.15) : Services.Theme.bgHover) 
-                                   : (Services.Wifi.enabled ? Qt.rgba(0,0,0,0.1) : "transparent")
-                            border.color: Services.Wifi.enabled ? "transparent" : Services.Theme.border
-                            border.width: 1
+                            width: 32; height: 32; radius: 16
+                            color: wifiTile.active
+                                ? (wifiIconMouse.containsMouse ? Qt.lighter(Services.Theme.accent, 1.1) : Services.Theme.accent)
+                                : (wifiIconMouse.containsMouse ? root.tileBgHover : Qt.alpha(Services.Theme.textPrimary, 0.08))
+                            scale: wifiIconMouse.pressed ? 0.88 : (wifiIconMouse.containsMouse ? 1.06 : 1.0)
+                            Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                            Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                             Services.WifiSignal {
                                 anchors.centerIn: parent
@@ -295,7 +305,7 @@ Rectangle {
                                 signalStrength: Services.Wifi.signalStrength
                                 connected: Services.Wifi.connected
                                 wifiEnabled: Services.Wifi.enabled
-                                activeColor: Services.Wifi.enabled ? Services.Theme.bgDeep : Services.Theme.textPrimary
+                                activeColor: Services.Wifi.enabled ? Services.Theme.bgOnAccent : Services.Theme.textPrimary
                             }
 
                             MouseArea {
@@ -310,7 +320,7 @@ Rectangle {
                         // Expander Click Area
                         MouseArea {
                             Layout.fillWidth: true
-                            implicitHeight: 34
+                            implicitHeight: 36
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 root.wifiExpanded = !root.wifiExpanded
@@ -329,51 +339,84 @@ Rectangle {
                                     spacing: 1
 
                                     Text {
-                                        text: root.wifiExpanded 
-                                              ? "Wi-Fi Networks" 
-                                              : (Services.Wifi.enabled ? (Services.Wifi.connected ? Services.Wifi.ssid : "Wi-Fi") : "Wi-Fi")
-                                        font.pixelSize: 11
+                                        text: root.wifiExpanded
+                                            ? "Wi-Fi Networks"
+                                            : (Services.Wifi.enabled ? (Services.Wifi.connected ? Services.Wifi.ssid : "Wi-Fi") : "Wi-Fi")
+                                        font.pixelSize: 12
                                         font.bold: true
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
-                                        color: Services.Wifi.enabled ? Services.Theme.bgDeep : Services.Theme.textPrimary
+                                        color: Services.Theme.textPrimary
                                     }
                                     Text {
                                         text: root.wifiExpanded
-                                              ? (Services.Wifi.scanning ? "Scanning..." : (Services.Wifi.networks.length + " networks"))
-                                              : (Services.Wifi.enabled ? (Services.Wifi.connected ? ("Connected • " + Services.Wifi.signalStrength + "%") : "On") : "Off")
-                                        font.pixelSize: 9
-                                        color: Services.Wifi.enabled ? Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.75) : Services.Theme.textDisabled
+                                            ? (Services.Wifi.scanning ? "Scanning networks..." : (Services.Wifi.networks.length + " networks"))
+                                            : (Services.Wifi.enabled ? (Services.Wifi.connected ? ("Connected • " + Services.Wifi.signalStrength + "%") : "On") : "Off")
+                                        font.pixelSize: 10
+                                        color: wifiTile.active ? Services.Theme.textSecondary : Services.Theme.textDisabled
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                // Refresh Button (when expanded)
+                                Rectangle {
+                                    Layout.preferredWidth: 26
+                                    Layout.preferredHeight: 26
+                                    radius: 13
+                                    visible: opacity > 0.01
+                                    opacity: root.wifiExpanded ? 1 : 0
+                                    color: refreshWifiMouse.containsMouse ? root.tileBgHover : "transparent"
+                                    Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: Services.Icons.refreshOrSpinIcon(Services.Wifi.scanning)
+                                        font.family: Services.Theme.fontSymbols
+                                        font.pixelSize: 11
+                                        color: Services.Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: refreshWifiMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: Services.Wifi.scan()
                                     }
                                 }
 
                                 Text {
                                     text: Services.Icons.chevDown
                                     font.family: Services.Theme.fontSymbols
-                                    font.pixelSize: 10
-                                    color: Services.Wifi.enabled ? Services.Theme.bgDeep : Services.Theme.textDisabled
+                                    font.pixelSize: 9
+                                    Layout.alignment: Qt.AlignVCenter
+                                    color: wifiTile.active ? Services.Theme.textSecondary : Services.Theme.textDisabled
                                     rotation: root.wifiExpanded ? 180 : 0
-                                    Behavior on rotation { NumberAnimation { duration: 200; easing.type: Easing.OutQuad } }
+                                    Behavior on rotation { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                                 }
                             }
                         }
                     }
 
                     Rectangle {
-                        visible: root.wifiExpanded
+                        visible: opacity > 0.01
+                        opacity: root.wifiExpanded ? 0.5 : 0
                         Layout.fillWidth: true
                         height: 1
-                        color: Services.Wifi.enabled ? Qt.rgba(0,0,0,0.12) : Services.Theme.border
+                        color: Services.Theme.border
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
                     }
 
                     // Expanded Wi-Fi Network List
                     Flickable {
-                        visible: root.wifiExpanded
+                        visible: opacity > 0.01
+                        opacity: root.wifiExpanded ? 1 : 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentHeight: wifiCol.implicitHeight
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
                         ColumnLayout {
                             id: wifiCol
@@ -384,7 +427,15 @@ Rectangle {
                                 visible: !Services.Wifi.enabled
                                 text: "Wi-Fi is turned off"
                                 font.pixelSize: 11
-                                color: Services.Theme.bgDeep
+                                color: Services.Theme.textDisabled
+                                Layout.alignment: Qt.AlignHCenter
+                            }
+
+                            Text {
+                                visible: Services.Wifi.enabled && Services.Wifi.networks.length === 0 && !Services.Wifi.scanning
+                                text: "No networks found"
+                                font.pixelSize: 11
+                                color: Services.Theme.textSecondary
                                 Layout.alignment: Qt.AlignHCenter
                             }
 
@@ -394,36 +445,38 @@ Rectangle {
                                     id: netRow
                                     required property var modelData
                                     Layout.fillWidth: true
-                                    implicitHeight: netRowCol.implicitHeight + 8
+                                    implicitHeight: netRowCol.implicitHeight + 10
                                     radius: Services.Theme.radiusSm
-                                    color: netMouse.containsMouse ? Qt.rgba(0,0,0,0.1) : "transparent"
+                                    color: netMouse.containsMouse
+                                        ? root.tileBgHover
+                                        : (netRow.modelData.connected ? Qt.alpha(Services.Theme.accent, 0.2) : "transparent")
 
                                     property bool isPwOpen: root.wifiPasswordTarget !== "" && root.wifiPasswordTarget === (netRow.modelData ? netRow.modelData.ssid : "")
 
                                     ColumnLayout {
                                         id: netRowCol
-                                        anchors.fill: parent
-                                        anchors.margins: 4
-                                        spacing: 4
+                                        anchors { left: parent.left; right: parent.right; top: parent.top }
+                                        anchors.margins: 5
+                                        spacing: 6
 
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            spacing: 6
+                                            spacing: 8
 
                                             Services.WifiSignal {
-                                                width: 20
-                                                height: 20
+                                                width: 18
+                                                height: 18
                                                 signalStrength: netRow.modelData.signal || 0
                                                 connected: true
                                                 wifiEnabled: true
-                                                activeColor: Services.Theme.bgDeep
+                                                activeColor: netRow.modelData.connected ? Services.Theme.accent : Services.Theme.textPrimary
                                             }
 
                                             Text {
                                                 text: netRow.modelData.ssid || "Hidden Network"
                                                 font.pixelSize: 11
                                                 font.bold: Boolean(netRow.modelData && netRow.modelData.connected)
-                                                color: Services.Wifi.enabled ? Services.Theme.bgDeep : Services.Theme.textPrimary
+                                                color: netRow.modelData.connected ? Services.Theme.accent : Services.Theme.textPrimary
                                                 Layout.fillWidth: true
                                                 elide: Text.ElideRight
                                             }
@@ -433,8 +486,7 @@ Rectangle {
                                                 text: "󰌾"
                                                 font.family: Services.Theme.fontSymbols
                                                 font.pixelSize: 10
-                                                color: Services.Theme.bgDeep
-                                                opacity: 0.7
+                                                color: Services.Theme.textTertiary
                                             }
 
                                             Rectangle {
@@ -442,30 +494,30 @@ Rectangle {
                                                 height: 18
                                                 implicitWidth: conTxt.implicitWidth + 10
                                                 radius: 9
-                                                color: Qt.rgba(0,0,0,0.18)
+                                                color: Qt.alpha(Services.Theme.accent, 0.22)
                                                 Text {
                                                     id: conTxt
                                                     anchors.centerIn: parent
                                                     text: "Active"
                                                     font.pixelSize: 8
                                                     font.bold: true
-                                                    color: Services.Theme.bgDeep
+                                                    color: Services.Theme.accent
                                                 }
                                             }
                                         }
 
-                                        // Inline Password Input when network is clicked
+                                        // Inline Password Input
                                         ColumnLayout {
                                             visible: netRow.isPwOpen && !netRow.modelData.connected
                                             Layout.fillWidth: true
-                                            spacing: 4
+                                            spacing: 5
 
                                             Rectangle {
                                                 Layout.fillWidth: true
                                                 height: 28
-                                                radius: 6
-                                                color: Qt.rgba(255,255,255,0.9)
-                                                border.color: Services.Theme.border
+                                                radius: 8
+                                                color: root.tileBg
+                                                border.color: pwInputBox.activeFocus ? Services.Theme.accent : root.tileBorder
                                                 border.width: 1
 
                                                 TextInput {
@@ -476,12 +528,21 @@ Rectangle {
                                                     text: root.wifiPasswordInput
                                                     echoMode: TextInput.Password
                                                     font.pixelSize: 11
-                                                    color: "#111111"
+                                                    color: Services.Theme.textPrimary
                                                     verticalAlignment: TextInput.AlignVCenter
                                                     onTextChanged: root.wifiPasswordInput = text
                                                     Keys.onReturnPressed: {
                                                         Services.Wifi.connectNetwork(netRow.modelData.ssid, root.wifiPasswordInput)
                                                         root.wifiPasswordTarget = ""
+                                                    }
+
+                                                    Text {
+                                                        anchors.fill: parent
+                                                        verticalAlignment: TextInput.AlignVCenter
+                                                        text: "Enter Wi-Fi password..."
+                                                        font.pixelSize: 10
+                                                        color: Services.Theme.textDisabled
+                                                        visible: pwInputBox.text.length === 0
                                                     }
                                                 }
                                             }
@@ -493,18 +554,20 @@ Rectangle {
                                                 Rectangle {
                                                     Layout.fillWidth: true
                                                     height: 24
-                                                    radius: 4
-                                                    color: Qt.rgba(0,0,0,0.2)
-                                                    Text { anchors.centerIn: parent; text: "Cancel"; font.pixelSize: 9; color: Services.Theme.bgDeep; font.bold: true }
+                                                    radius: 6
+                                                    color: root.tileBg
+                                                    border.color: root.tileBorder
+                                                    border.width: 1
+                                                    Text { anchors.centerIn: parent; text: "Cancel"; font.pixelSize: 9; color: Services.Theme.textSecondary; font.bold: true }
                                                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.wifiPasswordTarget = "" }
                                                 }
 
                                                 Rectangle {
                                                     Layout.fillWidth: true
                                                     height: 24
-                                                    radius: 4
-                                                    color: Qt.rgba(0,0,0,0.4)
-                                                    Text { anchors.centerIn: parent; text: "Connect"; font.pixelSize: 9; color: Services.Theme.white; font.bold: true }
+                                                    radius: 6
+                                                    color: Services.Theme.accent
+                                                    Text { anchors.centerIn: parent; text: "Connect"; font.pixelSize: 9; color: Services.Theme.bgOnAccent; font.bold: true }
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         cursorShape: Qt.PointingHandCursor
@@ -541,53 +604,56 @@ Rectangle {
                 }
             }
 
-            // ── Bluetooth Card with Full Interactive Expander ───────────────
+            // ── Bluetooth Tile ──────────────────────────────────────────────
             Rectangle {
                 id: btTile
-                Layout.fillWidth: !root.wifiExpanded
-                Layout.preferredWidth: root.wifiExpanded ? 0 : (root.btExpanded ? 312 : 152)
-                Layout.preferredHeight: root.btExpanded ? 240 : 70
-                radius: Services.Theme.radiusMd
-                color: Services.Bluetooth.enabled ? Services.Theme.accent : Services.Theme.surfaceVariant
-                border.color: Services.Bluetooth.enabled ? Services.Theme.accent : Services.Theme.border
+                x: root.btExpanded ? 0 : (root.wifiExpanded ? parent.width : ((parent.width - 10) / 2 + 10))
+                y: 0
+                width: root.wifiExpanded ? 0 : (root.btExpanded ? parent.width : (parent.width - 10) / 2)
+                height: parent.height
+                enabled: !root.wifiExpanded
+                radius: Services.Theme.radiusLg
+                readonly property bool active: Services.Bluetooth.enabled
+                color: active ? Qt.alpha(Services.Theme.accent, 0.2) : root.tileBg
+                border.color: active ? Qt.alpha(Services.Theme.accent, 0.4) : root.tileBorder
                 border.width: 1
                 clip: true
 
-                visible: opacity > 0.01
                 opacity: root.wifiExpanded ? 0 : 1
 
-                Behavior on Layout.preferredWidth { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
-                Behavior on Layout.preferredHeight { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+                Behavior on x { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 10
-                    spacing: 8
+                    spacing: 10
 
-                    // Header Row
+                    // Header Bar
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        // Bluetooth Circular Toggle Button
+                        // Left Icon Circle
                         Rectangle {
-                            width: 34; height: 34; radius: 17
-                            color: btIconMouse.containsMouse 
-                                   ? (Services.Bluetooth.enabled ? Qt.rgba(0,0,0,0.15) : Services.Theme.bgHover) 
-                                   : (Services.Bluetooth.enabled ? Qt.rgba(0,0,0,0.1) : "transparent")
-                            border.color: Services.Bluetooth.enabled ? "transparent" : Services.Theme.border
-                            border.width: 1
+                            width: 32; height: 32; radius: 16
+                            color: btTile.active
+                                ? (btIconMouse.containsMouse ? Qt.lighter(Services.Theme.accent, 1.1) : Services.Theme.accent)
+                                : (btIconMouse.containsMouse ? root.tileBgHover : Qt.alpha(Services.Theme.textPrimary, 0.08))
+                            scale: btIconMouse.pressed ? 0.88 : (btIconMouse.containsMouse ? 1.06 : 1.0)
+                            Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                            Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                             Text {
                                 anchors.centerIn: parent
                                 text: (Services.Bluetooth.enabled && Services.Bluetooth.hasConnectedDevice)
-                                      ? Services.Icons.btDeviceIcon(Services.Bluetooth.connectedDeviceIcon, Services.Bluetooth.connectedDeviceName)
-                                      : Services.Icons.bluetooth
+                                    ? Services.Icons.btDeviceIcon(Services.Bluetooth.connectedDeviceIcon, Services.Bluetooth.connectedDeviceName)
+                                    : Services.Icons.bluetooth
                                 font.family: Services.Theme.fontSymbols
                                 font.pixelSize: 16
-                                color: Services.Bluetooth.enabled ? Services.Theme.bgDeep : Services.Theme.textPrimary
+                                color: btTile.active ? Services.Theme.bgOnAccent : Services.Theme.textPrimary
                             }
 
                             MouseArea {
@@ -602,7 +668,7 @@ Rectangle {
                         // Expander Click Area
                         MouseArea {
                             Layout.fillWidth: true
-                            implicitHeight: 34
+                            implicitHeight: 36
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 root.btExpanded = !root.btExpanded
@@ -621,59 +687,92 @@ Rectangle {
                                     spacing: 1
 
                                     Text {
-                                        text: root.btExpanded 
-                                              ? "Bluetooth Devices" 
-                                              : (Services.Bluetooth.enabled && Services.Bluetooth.hasConnectedDevice 
-                                                 ? Services.Bluetooth.connectedDeviceName 
-                                                 : "Bluetooth")
-                                        font.pixelSize: 11
+                                        text: root.btExpanded
+                                            ? "Bluetooth Devices"
+                                            : (Services.Bluetooth.enabled && Services.Bluetooth.hasConnectedDevice
+                                                ? Services.Bluetooth.connectedDeviceName
+                                                : "Bluetooth")
+                                        font.pixelSize: 12
                                         font.bold: true
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
-                                        color: Services.Bluetooth.enabled ? Services.Theme.bgDeep : Services.Theme.textPrimary
+                                        color: Services.Theme.textPrimary
                                     }
                                     Text {
                                         text: root.btExpanded
-                                              ? (Services.Bluetooth.refreshing ? "Searching..." : (Services.Bluetooth.devices.length + " paired"))
-                                              : (Services.Bluetooth.enabled 
-                                                 ? (Services.Bluetooth.hasConnectedDevice 
-                                                    ? (Services.Bluetooth.connectedDeviceBattery >= 0 
-                                                       ? ("Connected • " + Services.Bluetooth.connectedDeviceBattery + "%") 
-                                                       : "Connected") 
-                                                    : "On") 
-                                                 : "Off")
-                                        font.pixelSize: 9
-                                        color: Services.Bluetooth.enabled ? Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.75) : Services.Theme.textDisabled
+                                            ? (Services.Bluetooth.refreshing ? "Searching..." : (Services.Bluetooth.devices.length + " paired"))
+                                            : (Services.Bluetooth.enabled
+                                                ? (Services.Bluetooth.hasConnectedDevice
+                                                    ? (Services.Bluetooth.connectedDeviceBattery >= 0
+                                                        ? ("Connected • " + Services.Bluetooth.connectedDeviceBattery + "%")
+                                                        : "Connected")
+                                                    : "On")
+                                                : "Off")
+                                        font.pixelSize: 10
+                                        color: btTile.active ? Services.Theme.textSecondary : Services.Theme.textDisabled
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                // Scan Button (when expanded)
+                                Rectangle {
+                                    Layout.preferredWidth: 26
+                                    Layout.preferredHeight: 26
+                                    radius: 13
+                                    visible: opacity > 0.01
+                                    opacity: root.btExpanded ? 1 : 0
+                                    color: scanBtMouse.containsMouse ? root.tileBgHover : "transparent"
+                                    Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: Services.Icons.refreshOrSpinIcon(Services.Bluetooth.scanning)
+                                        font.family: Services.Theme.fontSymbols
+                                        font.pixelSize: 11
+                                        color: Services.Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: scanBtMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: Services.Bluetooth.toggleScan()
                                     }
                                 }
 
                                 Text {
                                     text: Services.Icons.chevDown
                                     font.family: Services.Theme.fontSymbols
-                                    font.pixelSize: 10
-                                    color: Services.Bluetooth.enabled ? Services.Theme.bgDeep : Services.Theme.textDisabled
+                                    font.pixelSize: 9
+                                    Layout.alignment: Qt.AlignVCenter
+                                    color: btTile.active ? Services.Theme.textSecondary : Services.Theme.textDisabled
                                     rotation: root.btExpanded ? 180 : 0
-                                    Behavior on rotation { NumberAnimation { duration: 200; easing.type: Easing.OutQuad } }
+                                    Behavior on rotation { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                                 }
                             }
                         }
                     }
 
                     Rectangle {
-                        visible: root.btExpanded
+                        visible: opacity > 0.01
+                        opacity: root.btExpanded ? 0.5 : 0
                         Layout.fillWidth: true
                         height: 1
-                        color: Services.Bluetooth.enabled ? Qt.rgba(0,0,0,0.12) : Services.Theme.border
+                        color: Services.Theme.border
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
                     }
 
                     // Expanded Bluetooth Device List
                     Flickable {
-                        visible: root.btExpanded
+                        visible: opacity > 0.01
+                        opacity: root.btExpanded ? 1 : 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentHeight: btCol.implicitHeight
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
                         ColumnLayout {
                             id: btCol
@@ -684,7 +783,7 @@ Rectangle {
                                 visible: !Services.Bluetooth.enabled
                                 text: "Bluetooth is turned off"
                                 font.pixelSize: 11
-                                color: Services.Theme.bgDeep
+                                color: Services.Theme.textDisabled
                                 Layout.alignment: Qt.AlignHCenter
                             }
 
@@ -692,7 +791,7 @@ Rectangle {
                                 visible: Services.Bluetooth.enabled && Services.Bluetooth.devices.length === 0
                                 text: "No paired devices"
                                 font.pixelSize: 11
-                                color: Services.Theme.bgDeep
+                                color: Services.Theme.textSecondary
                                 Layout.alignment: Qt.AlignHCenter
                             }
 
@@ -702,9 +801,11 @@ Rectangle {
                                     id: btRow
                                     required property var modelData
                                     Layout.fillWidth: true
-                                    implicitHeight: 34
+                                    implicitHeight: 36
                                     radius: Services.Theme.radiusSm
-                                    color: btRowMouse.containsMouse ? Qt.rgba(0,0,0,0.1) : "transparent"
+                                    color: btRowMouse.containsMouse
+                                        ? root.tileBgHover
+                                        : (btRow.modelData.connected ? Qt.alpha(Services.Theme.accent, 0.2) : "transparent")
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -716,7 +817,7 @@ Rectangle {
                                             text: Services.Icons.btDeviceIcon(btRow.modelData.icon, btRow.modelData.name)
                                             font.family: Services.Theme.fontSymbols
                                             font.pixelSize: 13
-                                            color: Services.Theme.bgDeep
+                                            color: btRow.modelData.connected ? Services.Theme.accent : Services.Theme.textPrimary
                                         }
 
                                         ColumnLayout {
@@ -727,18 +828,18 @@ Rectangle {
                                                 text: btRow.modelData.name || btRow.modelData.mac
                                                 font.pixelSize: 11
                                                 font.bold: btRow.modelData.connected
-                                                color: Services.Theme.bgDeep
+                                                color: btRow.modelData.connected ? Services.Theme.accent : Services.Theme.textPrimary
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
                                             }
                                             Text {
-                                                text: btRow.modelData.connected 
-                                                      ? ((btRow.modelData.battery !== undefined && btRow.modelData.battery >= 0) 
-                                                         ? ("Connected • " + btRow.modelData.battery + "%") 
-                                                         : "Connected") 
-                                                      : "Paired"
+                                                text: btRow.modelData.connected
+                                                    ? ((btRow.modelData.battery !== undefined && btRow.modelData.battery >= 0)
+                                                        ? ("Connected • " + btRow.modelData.battery + "%")
+                                                        : "Connected")
+                                                    : "Paired"
                                                 font.pixelSize: 8
-                                                color: Qt.rgba(Services.Theme.bgDeep.r, Services.Theme.bgDeep.g, Services.Theme.bgDeep.b, 0.75)
+                                                color: Services.Theme.textSecondary
                                             }
                                         }
 
@@ -746,7 +847,9 @@ Rectangle {
                                             height: 20
                                             implicitWidth: btConBtnTxt.implicitWidth + 12
                                             radius: 10
-                                            color: btRow.modelData.connected ? Qt.rgba(0,0,0,0.2) : Qt.rgba(0,0,0,0.3)
+                                            color: btRow.modelData.connected ? Qt.alpha(Services.Theme.accent, 0.22) : root.tileBg
+                                            border.color: btRow.modelData.connected ? "transparent" : root.tileBorder
+                                            border.width: 1
 
                                             Text {
                                                 id: btConBtnTxt
@@ -754,7 +857,7 @@ Rectangle {
                                                 text: btRow.modelData.connected ? "Disconnect" : "Connect"
                                                 font.pixelSize: 8
                                                 font.bold: true
-                                                color: Services.Theme.white
+                                                color: btRow.modelData.connected ? Services.Theme.accent : Services.Theme.textSecondary
                                             }
                                         }
                                     }
@@ -774,44 +877,10 @@ Rectangle {
                                     }
                                 }
                             }
-
-                            // Scan Button
-                            Rectangle {
-                                visible: Services.Bluetooth.enabled
-                                Layout.fillWidth: true
-                                height: 26
-                                radius: Services.Theme.radiusSm
-                                color: Qt.rgba(0,0,0,0.12)
-
-                                RowLayout {
-                                    anchors.centerIn: parent
-                                    spacing: 4
-                                    Text {
-                                        text: Services.Icons.refreshOrSpinIcon(Services.Bluetooth.scanning)
-                                        font.family: Services.Theme.fontSymbols
-                                        font.pixelSize: 10
-                                        color: Services.Theme.bgDeep
-                                    }
-                                    Text {
-                                        text: Services.Bluetooth.scanning ? "Scanning..." : "Scan New Devices"
-                                        font.pixelSize: 9
-                                        font.bold: true
-                                        color: Services.Theme.bgDeep
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: Services.Bluetooth.toggleScan()
-                                }
-                            }
                         }
                     }
                 }
             }
-
-
         }
 
         // ── Sliders Card: Volume & Brightness ───────────────────────────────

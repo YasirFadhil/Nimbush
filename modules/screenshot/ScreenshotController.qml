@@ -111,10 +111,6 @@ Scope {
             return
         }
 
-        if (Services.OverlayManager) {
-            Services.OverlayManager.closeAllExcept("screenshot")
-        }
-
         resetSelection()
         includePointer = true
         hasPointerPos = false
