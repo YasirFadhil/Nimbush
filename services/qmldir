@@ -30,6 +30,7 @@ singleton NetworkState 1.0 NetworkState.qml
 singleton Performance 1.0 Performance.qml
 singleton ActiveApp 1.0 ActiveApp.qml
 singleton AppMenu 1.0 AppMenu.qml
+singleton Recorder Recorder.qml
 AvatarFrame 1.0 AvatarFrame.qml
 
 

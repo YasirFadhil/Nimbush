@@ -24,8 +24,12 @@ import "modules/emoji" as EmojiModule
 import "modules/sysmon" as SysmonModule
 import "modules/dock" as DockModule
 import "modules/screenshot" as ScreenshotModule
+import "modules/recorder"
+
 
 ShellRoot {
+    RecorderPanel {}
+
     // Native QML wallpaper layer (serves as wallpaper renderer and fallback for swww)
     WallpaperModule.Wallpaper {}
 

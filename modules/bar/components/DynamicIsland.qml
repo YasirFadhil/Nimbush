@@ -888,7 +888,10 @@ Item {
     // Camera and screen-recording activity state.
     property bool cameraActive: false
     property bool recordingActive: false
+    readonly property bool externalRecordingActive: recordingActive && !Services.Recorder.recording
     readonly property color recordingColor: "#ff5b36"
+    readonly property bool recorderIndicatorActive: Services.Recorder.phase === "countdown"
+        || (Services.Recorder.recording && Services.Recorder.showIndicator)
 
     // CapsLock Active State & Monitoring
     property bool capsLockActive: false
@@ -898,7 +901,11 @@ Item {
     property double sysHudActiveTime: 0
     property double cameraActiveTime: 0
     property double recordingActiveTime: 0
+    property double recorderActiveTime: 0
     property double capsLockActiveTime: 0
+    onRecorderIndicatorActiveChanged: {
+        if (recorderIndicatorActive) recorderActiveTime = Date.now()
+    }
     property string manualCenterId: ""
 
     // Fluid Dynamic Island reactive impulses for water splitting animation
@@ -975,8 +982,17 @@ Item {
             })
         }
 
-        // 5. Screen recording — always included, satellite during modals
-        if (root.recordingActive) {
+        // 5. Built-in Screen Recorder (4th main island state) — only when not in a modal
+        if (root.recorderIndicatorActive && !modalActive) {
+            list.push({
+                id: "recorder",
+                type: "recorder",
+                time: root.recorderActiveTime || Date.now()
+            })
+        }
+
+        // 6. External screen recording privacy dot — always included, satellite during modals
+        if (root.recordingActive && !Services.Recorder.recording) {
             list.push({
                 id: "recording",
                 type: "recording",
@@ -1068,7 +1084,7 @@ Item {
         // order, so a satellite that is already on screen never hops sides when another appears.
         // Privacy + caps lock prefer the left, everything else the right; on a clash the
         // lower-priority one takes the other side.
-        const sidePref = (t) => (t === "camera" || t === "recording" || t === "capslock") ? "left" : "right"
+        const sidePref = (t) => (t === "camera" || t === "recording" || t === "recorder" || t === "capslock") ? "left" : "right"
         let rightItem = null
         let leftItem = null
         const picked = remaining.slice(0, 2)
@@ -1096,7 +1112,7 @@ Item {
 
     readonly property bool isMediaSatellite: (slotRightType === "media" || slotLeftType === "media")
     readonly property bool isCameraSatellite: (slotRightType === "camera" || slotLeftType === "camera")
-    readonly property bool isRecordingSatellite: (slotRightType === "recording" || slotLeftType === "recording")
+    readonly property bool isRecordingSatellite: (slotRightType === "recording" || slotLeftType === "recording" || slotRightType === "recorder" || slotLeftType === "recorder")
     readonly property bool isCapsLockSatellite: (slotRightType === "capslock" || slotLeftType === "capslock")
 
     // A notification takes over the island: cancel any in-flight auto peek so it
@@ -1114,7 +1130,7 @@ Item {
         const firstNotification = notifCount > 0 && previousNotifCount === 0
         const privacyWasAlone = !sysHudActive && !mediaPlaying && !mediaStopping &&
             !wallpaperMode && !dropWorkflowActive
-        if (firstNotification && privacyWasAlone && (cameraActive || recordingActive)) {
+        if (firstNotification && privacyWasAlone && (cameraActive || externalRecordingActive)) {
             privacyNotifHandoffPending = true
             privacyNotifHandoffTimer.restart()
         }
@@ -2000,7 +2016,7 @@ Item {
     }
 
     readonly property bool hasExpandContent: ((slot0Activity !== "idle") || wallpaperMode || dropWorkflowActive)
-    readonly property bool expanded: !lockBlocked && hasExpandContent && (pinned || autoExpanded || (slot0Activity === "notif") || (slot0Activity === "syshud") || wallpaperMode || dropWorkflowActive)
+    readonly property bool expanded: !lockBlocked && hasExpandContent && (pinned || autoExpanded || (slot0Activity === "notif") || (slot0Activity === "syshud") || (slot0Activity === "recorder") || wallpaperMode || dropWorkflowActive)
     readonly property bool isMediaPeek: !lockBlocked && autoExpanded && !pinned && (slot0Activity === "media") && !wallpaperMode && !dropWorkflowActive && hasMedia
     onIsMediaPeekChanged: {
         if (isMediaPeek) mediaWasPeek = true
@@ -2172,7 +2188,10 @@ Item {
     onSlot0ActivityChanged: {
         const prev = lastSlot0Activity
         lastSlot0Activity = slot0Activity
-        if (slot0Activity !== "media" || (prev !== "notif" && prev !== "syshud")) return
+        if ((prev === "recorder" && slot0Activity === "media") || (prev === "media" && slot0Activity === "recorder")) {
+            markModeSwitch()
+        }
+        if (slot0Activity !== "media" || (prev !== "notif" && prev !== "syshud" && prev !== "recorder")) return
         overlayHandoffToMedia = true
         // Signal order vs. onExpandedChanged isn't guaranteed: if the transition
         // already started, undo it.
@@ -2376,6 +2395,7 @@ Item {
         if (dropWorkflowActive) return 360
         if (wallpaperMode) return 480
         if (slot0Activity === "syshud") return sysHudAdaptiveWidth
+        if (slot0Activity === "recorder") return Services.Recorder.phase === "countdown" ? 138 : 168
         if (isMediaPeek) return mediaPeekAdaptiveWidth
         if (hasMedia) return 360
         return 260
@@ -2395,6 +2415,7 @@ Item {
         if (dropWorkflowActive) return 76
         if (wallpaperMode) return 120
         if (slot0Activity === "syshud") return 54
+        if (slot0Activity === "recorder") return 54
         if (isMediaPeek) return 54
         if (hasMedia) return mediaLyricsVisible ? 210 : 144
         return 52
@@ -2530,6 +2551,7 @@ Item {
                 root.mediaWasPeek = true
             }
             root.autoExpanded = false
+            if (root.recorderIndicatorActive) root.recorderActiveTime = Date.now()
             if (root.mediaPlaying) root.mediaCollapsedReady = true
         }
     }
@@ -2619,7 +2641,7 @@ Item {
         width: root.expanded ? root.calculatedExpandedWidth : root.calculatedCollapsedWidth
         height: root.expanded ? root.calculatedExpandedHeight : root.collapsedHeight
 
-        readonly property bool isCapsuleShape: !root.expanded || (!root.notifActive && (root.slot0Activity === "syshud" || root.isMediaPeek))
+        readonly property bool isCapsuleShape: !root.expanded || (!root.notifActive && (root.slot0Activity === "syshud" || root.slot0Activity === "recorder" || root.isMediaPeek))
         // Animate toward the *final* capsule radius instead of deriving it from
         // the live animated height. A live height/2 binding turns the whole card
         // into an oval as soon as collapse starts.
@@ -2700,19 +2722,19 @@ Item {
                 // 380 ms for media keeps the shell morph in sync with
                 // mediaTransitionAnim so artwork flight and label crossfade
                 // all finish at the same moment.
-                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 300 : 260))
+                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 320 : 280))
                 easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
             }
         }
         Behavior on height {
             NumberAnimation {
-                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 300 : 260))
+                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 320 : 280))
                 easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
             }
         }
         Behavior on radius {
             NumberAnimation {
-                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 300 : 260))
+                duration: root.lockBlocked ? 240 : (root.mediaMorph ? root.mediaFlightMs : (root.expanded ? 320 : 280))
                 easing.type: root.mediaMorph ? Easing.InOutSine : Easing.OutCubic
             }
         }
@@ -2733,8 +2755,8 @@ Item {
             id: islandMouseArea
             anchors.fill: parent
             z: 0
-            enabled: root.hasExpandContent && !root.dropWorkflowActive
-            cursorShape: (root.hasExpandContent && !root.dropWorkflowActive) ? Qt.PointingHandCursor : Qt.ArrowCursor
+            enabled: root.hasExpandContent && !root.dropWorkflowActive && root.slot0Activity !== "recorder"
+            cursorShape: (root.hasExpandContent && !root.dropWorkflowActive && root.slot0Activity !== "recorder") ? Qt.PointingHandCursor : Qt.ArrowCursor
             // A click on the notification dismisses it (togglePin -> collapse). While composing a
             // reply it does nothing, so a stray click cannot throw the draft away.
             onClicked: { if (!(root.notifActive && root.replyMode)) root.togglePin() }
@@ -2794,13 +2816,13 @@ Item {
             // Do not collapse these into one dot: both can be active at once and
             // each colour is a distinct privacy/status signal.
             readonly property bool privacyActivity: (root.cameraActive && !root.isCameraSatellite) ||
-                (root.recordingActive && !root.isRecordingSatellite)
+                (root.externalRecordingActive && !root.isRecordingSatellite)
             readonly property bool shouldShow: !root.lockBlocked && privacyActivity
-            readonly property bool privacySatelliteActive: root.isCameraSatellite || root.isRecordingSatellite
+            readonly property bool privacySatelliteActive: root.isCameraSatellite || (root.isRecordingSatellite && !Services.Recorder.recording)
             // In wide modal panels, the satellites are the source of truth. Do not animate
             // the combined two-dot row across the whole panel: each satellite has its own icon.
             readonly property bool modalSatelliteMode: privacySatelliteActive && (root.wallpaperMode || root.dropWorkflowActive)
-            readonly property bool satelliteLeavesRight: root.slotRightType === "camera" || root.slotRightType === "recording"
+            readonly property bool satelliteLeavesRight: root.slotRightType === "camera" || root.slotRightType === "recording" || root.slotRightType === "recorder"
             readonly property bool notificationOwnsIsland: root.slot0Activity === "notif"
             // Satellite bubbles are 32px wide with an 8px final gap. Aim for
             // their centre, not their edge, so the coloured dot hands over to
@@ -2816,7 +2838,7 @@ Item {
             property bool cameraWasActive: false
             property bool recordingWasActive: false
             readonly property bool cameraDotVisible: root.cameraActive || (returningToIdle && cameraWasActive)
-            readonly property bool recordingDotVisible: root.recordingActive || (returningToIdle && recordingWasActive)
+            readonly property bool recordingDotVisible: root.externalRecordingActive || (returningToIdle && recordingWasActive)
             // Never leave a second privacy dot inside an already occupied
             // notification island. During the pre-notification handoff, the
             // transfer dot remains visible; once notification owns the centre,
@@ -2843,7 +2865,7 @@ Item {
                 if (shouldShow) {
                     returnToIdleTimer.stop()
                     returningToIdle = false
-                } else if (!root.cameraActive && !root.recordingActive) {
+                } else if (!root.cameraActive && !root.externalRecordingActive) {
                     returningToIdle = true
                     returnToIdleTimer.restart()
                 }
@@ -2864,15 +2886,15 @@ Item {
                 function onCameraActiveChanged() {
                     if (root.cameraActive) {
                         cameraIndicator.cameraWasActive = true
-                    } else if (root.recordingActive) {
+                    } else if (root.externalRecordingActive) {
                         // Camera ended while recording continues: do not bring
                         // the old camera dot back when recording later ends.
                         cameraIndicator.cameraWasActive = false
                     }
                 }
 
-                function onRecordingActiveChanged() {
-                    if (root.recordingActive) {
+                function onExternalRecordingActiveChanged() {
+                    if (root.externalRecordingActive) {
                         cameraIndicator.recordingWasActive = true
                     } else if (root.cameraActive) {
                         // Recording ended while camera continues.
@@ -2994,7 +3016,7 @@ Item {
             z: 3
 
             readonly property bool privacyOnly: root.slot0Activity === "idle" &&
-                (root.cameraActive || root.recordingActive || cameraIndicator.returningToIdle) && !root.notifActive &&
+                (root.cameraActive || root.externalRecordingActive || cameraIndicator.returningToIdle) && !root.notifActive &&
                 !root.mediaPlaying && !root.mediaStopping
             readonly property bool activeState: !root.expanded && !root.autoExpanded && !privacyOnly
             visible: activeState || opacity > 0.01
@@ -3089,7 +3111,7 @@ Item {
                     if (root.notifActive) return Services.Theme.accent
                     if ((root.expanded || root.autoExpanded) && !root.mediaTransitionActive) return Services.Theme.textDisabled
                     if (root.mediaPlaying || root.mediaStopping) return Services.Theme.success
-                    if (root.slot0Activity === "idle" && root.recordingActive && !root.isRecordingSatellite) return root.recordingColor
+                    if (root.slot0Activity === "idle" && root.externalRecordingActive && !root.isRecordingSatellite) return root.recordingColor
                     if (root.slot0Activity === "idle" && root.cameraActive && !root.isCameraSatellite) return Services.Theme.success
                     return Services.Theme.textDisabled
                 }
@@ -4053,6 +4075,138 @@ Item {
                     font.pixelSize: 10
                     elide: Text.ElideRight
                     Layout.fillWidth: true
+                }
+            }
+        }
+
+        // ==================== Expanded: Built-in Screen Recorder (4th State) ====================
+        RowLayout {
+            id: recorderView
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 10
+            spacing: 8
+            readonly property bool activeState: !Services.OverlayManager.isLocked && root.expanded && (root.slot0Activity === "recorder") && !root.wallpaperMode && !root.dropWorkflowActive
+            visible: activeState || opacity > 0.01
+            opacity: activeState ? 1 : 0
+            scale: activeState ? 1.0 : 0.88
+            transformOrigin: Item.Center
+            enabled: activeState
+            z: 1
+
+            Behavior on opacity {
+                id: recOpacityB
+                SequentialAnimation {
+                    PauseAnimation { duration: recOpacityB.targetValue > 0.5 ? 40 : 0 }
+                    NumberAnimation {
+                        duration: recOpacityB.targetValue > 0.5 ? root.morphMs - 40 : 130
+                        easing.type: recOpacityB.targetValue > 0.5 ? Easing.OutCubic : Easing.InOutCubic
+                    }
+                }
+            }
+            Behavior on scale {
+                id: recScaleB
+                NumberAnimation {
+                    duration: recScaleB.targetValue > 0.95 ? root.morphMs : 150
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            // Status dot (steady during countdown, blinking while recording, dim when paused)
+            Rectangle {
+                id: recIslandDot
+                Layout.preferredWidth: 8
+                Layout.preferredHeight: 8
+                radius: 4
+                color: root.recordingColor
+                opacity: Services.Recorder.phase === "countdown"
+                    ? 0.9
+                    : (Services.Recorder.paused ? 0.4 : (blinkOn ? 1.0 : 0.25))
+                Layout.alignment: Qt.AlignVCenter
+
+                property bool blinkOn: true
+                Behavior on opacity { NumberAnimation { duration: 300 } }
+
+                Timer {
+                    interval: 700
+                    repeat: true
+                    running: recorderView.activeState && Services.Recorder.recording && !Services.Recorder.paused
+                    onTriggered: recIslandDot.blinkOn = !recIslandDot.blinkOn
+                }
+            }
+
+            // Countdown / Elapsed timer
+            Text {
+                text: Services.Recorder.phase === "countdown"
+                    ? ("In " + Services.Recorder.countdown + "s")
+                    : Services.Recorder.fmt(Services.Recorder.elapsed)
+                color: Services.Theme.textPrimary
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                font.family: Services.Theme.fontMono
+                Layout.alignment: Qt.AlignVCenter
+            }
+
+            Item { Layout.fillWidth: true }
+
+            // Cancel (countdown) / Pause-Resume (recording)
+            Rectangle {
+                id: recSecondaryBtn
+                visible: Services.Recorder.phase === "countdown" || Services.Recorder.recording
+                implicitWidth: 26
+                implicitHeight: 26
+                radius: 13
+                color: recSecondaryMa.containsMouse
+                    ? (root.glassDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12))
+                    : (root.glassDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
+                Behavior on color { ColorAnimation { duration: 120 } }
+                Layout.alignment: Qt.AlignVCenter
+
+                Text {
+                    anchors.centerIn: parent
+                    text: Services.Recorder.phase === "countdown"
+                        ? Services.Icons.close
+                        : (Services.Recorder.paused ? Services.Icons.mediaPlay : Services.Icons.mediaPause)
+                    font.family: Services.Theme.fontSymbols
+                    font.pixelSize: 10
+                    color: Services.Theme.textPrimary
+                }
+                MouseArea {
+                    id: recSecondaryMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (Services.Recorder.phase === "countdown") Services.Recorder.stop()
+                        else Services.Recorder.togglePause()
+                    }
+                }
+            }
+
+            // Stop (recording)
+            Rectangle {
+                id: recStopBtn
+                visible: Services.Recorder.recording
+                implicitWidth: 26
+                implicitHeight: 26
+                radius: 13
+                color: recStopMa.containsMouse ? "#ff5c52" : "#ff453a"
+                Behavior on color { ColorAnimation { duration: 120 } }
+                Layout.alignment: Qt.AlignVCenter
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 8
+                    height: 8
+                    radius: 2
+                    color: "white"
+                }
+                MouseArea {
+                    id: recStopMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Services.Recorder.stop()
                 }
             }
         }
@@ -7118,13 +7272,13 @@ Item {
                 font.pixelSize: 12
                 color: root.recordingColor
                 property real pulse: 1.0
-                property real show: rightSatDot.activity === "recording" ? 1.0 : 0.0
+                property real show: (rightSatDot.activity === "recording" || rightSatDot.activity === "recorder") ? 1.0 : 0.0
                 Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                 visible: show > 0.01
                 opacity: show * pulse
 
                 SequentialAnimation on pulse {
-                    running: rightSatDot.activity === "recording" && rightSatDot.visible
+                    running: (rightSatDot.activity === "recording" || rightSatDot.activity === "recorder") && rightSatDot.visible
                     loops: Animation.Infinite
                     NumberAnimation { from: 1.0; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
                     NumberAnimation { from: 0.25; to: 1.0; duration: 650; easing.type: Easing.InOutSine }
@@ -7570,13 +7724,13 @@ Item {
                 font.pixelSize: 12
                 color: root.recordingColor
                 property real pulse: 1.0
-                property real show: leftSatDot.activity === "recording" ? 1.0 : 0.0
+                property real show: (leftSatDot.activity === "recording" || leftSatDot.activity === "recorder") ? 1.0 : 0.0
                 Behavior on show { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                 visible: show > 0.01
                 opacity: show * pulse
 
                 SequentialAnimation on pulse {
-                    running: leftSatDot.activity === "recording" && leftSatDot.visible
+                    running: (leftSatDot.activity === "recording" || leftSatDot.activity === "recorder") && leftSatDot.visible
                     loops: Animation.Infinite
                     NumberAnimation { from: 1.0; to: 0.25; duration: 650; easing.type: Easing.InOutSine }
                     NumberAnimation { from: 0.25; to: 1.0; duration: 650; easing.type: Easing.InOutSine }

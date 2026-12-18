@@ -1615,13 +1615,42 @@ PanelWindow {
                                 }
                             }
 
-                            GridLayout {
+                            // Paged Bento Grid (Page 0: DND/Saver/Theme/Hotspot, Page 1: Record + future tiles)
+                            ColumnLayout {
+                                id: bentoContainer
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 Layout.preferredWidth: 1
-                                columns: 2
-                                rowSpacing: 8
-                                columnSpacing: 8
+                                spacing: 6
+
+                                property int bentoPage: 0
+
+                                WheelHandler {
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                    onWheel: (event) => {
+                                        if (event.angleDelta.y < 0 || event.angleDelta.x < 0) bentoContainer.bentoPage = 1
+                                        else if (event.angleDelta.y > 0 || event.angleDelta.x > 0) bentoContainer.bentoPage = 0
+                                    }
+                                }
+
+                                Item {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    clip: true
+
+                                    GridLayout {
+                                        id: bentoPage0
+                                        width: parent.width
+                                        height: parent.height
+                                        x: bentoContainer.bentoPage === 0 ? 0 : -parent.width - 10
+                                        opacity: bentoContainer.bentoPage === 0 ? 1 : 0
+                                        enabled: bentoContainer.bentoPage === 0
+                                        columns: 2
+                                        rowSpacing: 8
+                                        columnSpacing: 8
+
+                                        Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
                             // 1. Focus (DND)
                             Rectangle {
@@ -2002,6 +2031,118 @@ PanelWindow {
                                 }
                             }
 
+                                    }
+
+                                    // Page 1: Extra Bento Tiles (Screen Record + slots for future tiles)
+                                    GridLayout {
+                                        id: bentoPage1
+                                        width: parent.width
+                                        height: parent.height
+                                        x: bentoContainer.bentoPage === 1 ? 0 : parent.width + 10
+                                        opacity: bentoContainer.bentoPage === 1 ? 1 : 0
+                                        enabled: bentoContainer.bentoPage === 1
+                                        columns: 2
+                                        rowSpacing: 8
+                                        columnSpacing: 8
+
+                                        Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                                        // 1. Screen Record Tile
+                                        Rectangle {
+                                            id: recordTile
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            radius: Services.Theme.radiusLg
+                                            readonly property bool isActive: Services.Recorder.busy
+                                            readonly property color recRed: "#ff453a"
+                                            color: isActive
+                                                ? Qt.alpha(recRed, 0.26)
+                                                : (recordMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.10)) : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
+                                            border.color: isActive ? recRed : (recordMouse.containsMouse ? (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)) : "transparent")
+                                            border.width: 1
+                                            scale: recordMouse.pressed ? 0.93 : 1.0
+                                            clip: true
+
+                                            Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                            Behavior on border.color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                            Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+                                            Rectangle {
+                                                id: recordIconDot
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.verticalCenterOffset: -8
+                                                width: 14
+                                                height: 14
+                                                radius: 7
+                                                color: recordTile.isActive ? recordTile.recRed : (recordMouse.containsMouse ? recordTile.recRed : Services.Theme.textPrimary)
+                                                scale: recordTile.isActive ? 1.15 : (recordMouse.containsMouse ? 1.08 : 1.0)
+                                                Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                                Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
+                                            }
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                anchors.bottom: parent.bottom
+                                                anchors.bottomMargin: 8
+                                                text: {
+                                                    if (Services.Recorder.phase === "countdown") return "In " + Services.Recorder.countdown + "s"
+                                                    if (Services.Recorder.recording) return Services.Recorder.fmt(Services.Recorder.elapsed)
+                                                    if (Services.Recorder.phase === "selecting") return "Select..."
+                                                    return "Record"
+                                                }
+                                                font.pixelSize: 10
+                                                font.bold: recordTile.isActive
+                                                color: recordTile.isActive ? recordTile.recRed : Services.Theme.textSecondary
+                                                Behavior on color { ColorAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                                            }
+
+                                            MouseArea {
+                                                id: recordMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.close()
+                                                    Services.Recorder.togglePanel()
+                                                }
+                                            }
+                                        }
+
+                                        // Reserved 2x2 grid slots for future bento tiles
+                                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+                                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+                                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+                                    }
+                                }
+
+                                // Bento page indicator dots
+                                Row {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    spacing: 6
+
+                                    Repeater {
+                                        model: 2
+                                        delegate: Rectangle {
+                                            required property int index
+                                            width: bentoContainer.bentoPage === index ? 14 : 6
+                                            height: 6
+                                            radius: 3
+                                            color: bentoContainer.bentoPage === index
+                                                ? Services.Theme.accent
+                                                : (Services.Theme.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.22))
+                                            Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                                            Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: bentoContainer.bentoPage = index
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
